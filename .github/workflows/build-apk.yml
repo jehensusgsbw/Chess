@@ -1230,4 +1230,3 @@ jobs:
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             chess-coach-source.tar.gz
-```
