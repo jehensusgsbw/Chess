@@ -1,0 +1,1234 @@
+```yaml
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Install Android SDK
+        run: |
+          $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;28.0.13004108"
+
+      - name: Create Android project
+        run: |
+          set -e
+          mkdir -p "$(dirname settings.gradle)"
+          cat > settings.gradle <<'EOF_FILE_0'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = 'ChessCoach'
+          include ':app'
+          EOF_FILE_0
+          mkdir -p "$(dirname build.gradle)"
+          cat > build.gradle <<'EOF_FILE_1'
+          plugins {
+              id 'com.android.application' version '8.10.1' apply false
+          }
+          EOF_FILE_1
+          mkdir -p "$(dirname gradle.properties)"
+          cat > gradle.properties <<'EOF_FILE_2'
+          org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+          android.useAndroidX=false
+          EOF_FILE_2
+          mkdir -p "$(dirname app/build.gradle)"
+          cat > app/build.gradle <<'EOF_FILE_3'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'ru.chesscoach'
+              compileSdk 36
+              ndkVersion '28.0.13004108'
+
+              defaultConfig {
+                  applicationId 'ru.chesscoach'
+                  minSdk 30
+                  targetSdk 36
+                  versionCode 2
+                  versionName '1.0'
+                  ndk {
+                      abiFilters 'arm64-v8a'
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              packaging {
+                  jniLibs {
+                      useLegacyPackaging = true
+                      keepDebugSymbols += ['**/libstockfish.so']
+                  }
+              }
+          }
+
+          tasks.withType(JavaCompile).configureEach {
+              options.encoding = 'UTF-8'
+          }
+          EOF_FILE_3
+          mkdir -p "$(dirname app/src/main/AndroidManifest.xml)"
+          cat > app/src/main/AndroidManifest.xml <<'EOF_FILE_4'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+
+              <application
+                  android:label="Шахматный тренер"
+                  android:allowBackup="false"
+                  android:supportsRtl="true"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="portrait">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".CoachService"
+                      android:exported="false"
+                      android:foregroundServiceType="mediaProjection"/>
+              </application>
+          </manifest>
+          EOF_FILE_4
+          mkdir -p "$(dirname app/src/main/java/ru/chesscoach/MainActivity.java)"
+          cat > app/src/main/java/ru/chesscoach/MainActivity.java <<'EOF_FILE_5'
+          // SPDX-License-Identifier: GPL-3.0-or-later
+          package ru.chesscoach;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.graphics.Insets;
+          import android.media.projection.MediaProjectionManager;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.view.WindowInsets;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          public class MainActivity extends Activity {
+              private static final int CAPTURE = 100;
+
+              @Override protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(pad, pad, pad, pad);
+
+                  TextView text = new TextView(this);
+                  text.setTextSize(17);
+                  text.setText(
+                      "Шахматный тренер\n\n"
+                      + "Как пользоваться:\n"
+                      + "1. Нажми «Включить помощника» и дай разрешения: поверх других "
+                      + "окон и захват ВСЕГО экрана.\n"
+                      + "2. Открой партию с ботом: белые снизу, доска на всю ширину.\n"
+                      + "3. Пока на доске начальная позиция, нажми «Калибровка».\n"
+                      + "4. Думай сам. Если застрял — «Подсказка» покажет фигуру, "
+                      + "«Ответ» — полный ход и оценку.\n"
+                      + "5. После твоего хода и ответа бота нажми «Подсказка»: "
+                      + "приложение оценит твой прошлый ход и покажет, что было лучше.\n\n"
+                      + "Панель можно двигать за текст. Не меняй тему, масштаб и размер "
+                      + "доски. Всё считается на телефоне, интернет не нужен.\n\n"
+                      + "Лучше всего учиться так: сначала выбери ход сам, потом проверь "
+                      + "себя подсказкой. Только для тренировки и игры с ботом.\n\n"
+                      + "Движок: Stockfish 10, GPLv3. Исходники и лицензия — в архиве сборки.\n");
+                  root.addView(text);
+
+                  Button start = new Button(this);
+                  start.setText("Включить помощника");
+                  root.addView(start);
+                  start.setOnClickListener(v -> {
+                      if (!Settings.canDrawOverlays(this)) {
+                          startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                              Uri.parse("package:" + getPackageName())));
+                          Toast.makeText(this,
+                              "Разреши показ поверх окон и нажми кнопку ещё раз",
+                              Toast.LENGTH_LONG).show();
+                          return;
+                      }
+                      stopService(new Intent(this, CoachService.class));
+                      MediaProjectionManager manager =
+                          getSystemService(MediaProjectionManager.class);
+                      startActivityForResult(manager.createScreenCaptureIntent(), CAPTURE);
+                  });
+
+                  Button stop = new Button(this);
+                  stop.setText("Остановить");
+                  stop.setOnClickListener(v -> stopService(new Intent(this, CoachService.class)));
+                  root.addView(stop);
+
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(root);
+                  scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+                      Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                      v.setPadding(0, bars.top, 0, bars.bottom);
+                      return insets;
+                  });
+                  setContentView(scroll);
+
+                  if (Build.VERSION.SDK_INT >= 33
+                      && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                          != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
+                  }
+              }
+
+              @Override protected void onActivityResult(int request, int result, Intent data) {
+                  super.onActivityResult(request, result, data);
+                  if (request == CAPTURE && result == RESULT_OK && data != null) {
+                      Intent service = new Intent(this, CoachService.class);
+                      service.putExtra("result", result);
+                      service.putExtra("consent", data);
+                      startForegroundService(service);
+                      moveTaskToBack(true);
+                  }
+              }
+          }
+          EOF_FILE_5
+          mkdir -p "$(dirname app/src/main/java/ru/chesscoach/CoachService.java)"
+          cat > app/src/main/java/ru/chesscoach/CoachService.java <<'EOF_FILE_6'
+          // SPDX-License-Identifier: GPL-3.0-or-later
+          package ru.chesscoach;
+
+          import android.app.Activity;
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.graphics.Bitmap;
+          import android.graphics.Color;
+          import android.graphics.PixelFormat;
+          import android.graphics.Rect;
+          import android.hardware.display.DisplayManager;
+          import android.hardware.display.VirtualDisplay;
+          import android.media.Image;
+          import android.media.ImageReader;
+          import android.media.projection.MediaProjection;
+          import android.media.projection.MediaProjectionManager;
+          import android.os.Handler;
+          import android.os.HandlerThread;
+          import android.os.IBinder;
+          import android.os.Looper;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import java.io.IOException;
+          import java.nio.ByteBuffer;
+          import java.util.ArrayList;
+          import java.util.Arrays;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.concurrent.atomic.AtomicBoolean;
+
+          public class CoachService extends Service {
+              static final String START = "rnbqkbnr" + "pppppppp"
+                  + "........" + "........" + "........" + "........"
+                  + "PPPPPPPP" + "RNBQKBNR";
+
+              private static final int CALIBRATE = 0;
+              private static final int HINT = 1;
+              private static final int ANSWER = 2;
+
+              private final Handler main = new Handler(Looper.getMainLooper());
+              private final AtomicBoolean busy = new AtomicBoolean(false);
+
+              // Всё ниже, кроме окон, трогает только рабочий поток.
+              private final ArrayList<String> history = new ArrayList<>();
+              private char[] board = START.toCharArray();
+              private Engine engine;
+              private Vision vision;
+              private Engine.Result hint;
+              private int hintPly = -1;
+
+              private HandlerThread thread;
+              private Handler work;
+              private WindowManager windows;
+              private WindowManager.LayoutParams panelParams;
+              private LinearLayout panel;
+              private TextView status;
+              private Marks marks;
+              private MediaProjection projection;
+              private VirtualDisplay display;
+              private ImageReader reader;
+              private Image latest;
+              private int width;
+              private int height;
+              private volatile boolean stopped;
+
+              private int dp(float value) {
+                  return Math.round(value * getResources().getDisplayMetrics().density);
+              }
+
+              @Override public IBinder onBind(Intent intent) {
+                  return null;
+              }
+
+              @SuppressWarnings("deprecation")
+              @Override public int onStartCommand(Intent intent, int flags, int startId) {
+                  if (intent == null || "stop".equals(intent.getAction())) {
+                      stopSelf();
+                      return START_NOT_STICKY;
+                  }
+                  if (projection != null) return START_NOT_STICKY;
+
+                  try {
+                      NotificationManager nm = getSystemService(NotificationManager.class);
+                      nm.createNotificationChannel(new NotificationChannel(
+                          "capture", "Захват экрана", NotificationManager.IMPORTANCE_LOW));
+
+                      PendingIntent stop = PendingIntent.getService(this, 1,
+                          new Intent(this, CoachService.class).setAction("stop"),
+                          PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
+                      Notification notification = new Notification.Builder(this, "capture")
+                          .setSmallIcon(android.R.drawable.ic_menu_view)
+                          .setContentTitle("Шахматный тренер включён")
+                          .setContentText("Экран обрабатывается на устройстве")
+                          .setOngoing(true)
+                          .addAction(android.R.drawable.ic_menu_close_clear_cancel,
+                              "Остановить", stop)
+                          .build();
+
+                      startForeground(1, notification,
+                          ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+
+                      windows = getSystemService(WindowManager.class);
+                      Rect bounds = windows.getMaximumWindowMetrics().getBounds();
+                      width = bounds.width();
+                      height = bounds.height();
+
+                      thread = new HandlerThread("ChessAnalysis");
+                      thread.start();
+                      work = new Handler(thread.getLooper());
+
+                      reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
+                      reader.setOnImageAvailableListener(r -> {
+                          try {
+                              Image image = r.acquireLatestImage();
+                              if (image != null) {
+                                  if (latest != null) latest.close();
+                                  latest = image;
+                              }
+                          } catch (IllegalStateException ignored) {
+                          }
+                      }, work);
+
+                      MediaProjectionManager manager =
+                          getSystemService(MediaProjectionManager.class);
+                      Intent consent = intent.getParcelableExtra("consent");
+                      projection = manager.getMediaProjection(
+                          intent.getIntExtra("result", Activity.RESULT_CANCELED), consent);
+                      projection.registerCallback(new MediaProjection.Callback() {
+                          @Override public void onStop() {
+                              stopSelf();
+                          }
+                      }, main);
+
+                      display = projection.createVirtualDisplay("ChessCoach", width, height,
+                          getResources().getDisplayMetrics().densityDpi,
+                          DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                          reader.getSurface(), null, main);
+
+                      createWindows();
+                  } catch (Exception e) {
+                      Toast.makeText(this, "Запуск: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                      stopSelf();
+                  }
+                  return START_NOT_STICKY;
+              }
+
+              private void createWindows() {
+                  // Прозрачный слой на весь экран для подсветки полей; касания пропускает.
+                  marks = new Marks(this);
+                  WindowManager.LayoutParams markParams = new WindowManager.LayoutParams(
+                      width, height,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                          | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                          | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                          | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                      PixelFormat.TRANSLUCENT);
+                  markParams.gravity = Gravity.TOP | Gravity.LEFT;
+                  markParams.layoutInDisplayCutoutMode =
+                      WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                  windows.addView(marks, markParams);
+
+                  panel = new LinearLayout(this);
+                  panel.setOrientation(LinearLayout.VERTICAL);
+                  panel.setPadding(dp(10), dp(6), dp(10), dp(6));
+                  panel.setBackgroundColor(Color.rgb(35, 38, 42));
+
+                  status = new TextView(this);
+                  status.setTextColor(Color.WHITE);
+                  status.setTextSize(14);
+                  status.setText("Открой начальную позицию и нажми «Калибровка»");
+                  panel.addView(status);
+
+                  LinearLayout buttons = new LinearLayout(this);
+                  panel.addView(buttons);
+                  addButton(buttons, "Калибровка", () -> capture(CALIBRATE), 1f);
+                  addButton(buttons, "Подсказка", () -> capture(HINT), 1f);
+                  addButton(buttons, "Ответ", () -> capture(ANSWER), 1f);
+                  addButton(buttons, "×", this::stopSelf, 0.35f);
+
+                  panelParams = new WindowManager.LayoutParams(
+                      Math.min(dp(360), width - dp(12)),
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                          | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      PixelFormat.TRANSLUCENT);
+                  panelParams.gravity = Gravity.TOP | Gravity.LEFT;
+                  panelParams.x = dp(6);
+                  panelParams.y = Math.max(dp(70), height - dp(230));
+
+                  status.setOnTouchListener(new View.OnTouchListener() {
+                      private int startX;
+                      private int startY;
+                      private float touchX;
+                      private float touchY;
+
+                      @Override public boolean onTouch(View view, MotionEvent event) {
+                          if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                              startX = panelParams.x;
+                              startY = panelParams.y;
+                              touchX = event.getRawX();
+                              touchY = event.getRawY();
+                          } else if (event.getAction() == MotionEvent.ACTION_MOVE) {
+                              panelParams.x = startX + Math.round(event.getRawX() - touchX);
+                              panelParams.y = startY + Math.round(event.getRawY() - touchY);
+                              windows.updateViewLayout(panel, panelParams);
+                          }
+                          return true;
+                      }
+                  });
+                  windows.addView(panel, panelParams);
+              }
+
+              private void addButton(LinearLayout row, String title, Runnable action, float weight) {
+                  Button button = new Button(this);
+                  button.setText(title);
+                  button.setTextSize(11);
+                  button.setMinWidth(0);
+                  button.setAllCaps(false);
+                  row.addView(button, new LinearLayout.LayoutParams(0, dp(48), weight));
+                  button.setOnClickListener(v -> action.run());
+              }
+
+              private void say(String text) {
+                  main.post(() -> {
+                      if (!stopped && status != null) status.setText(text);
+                  });
+              }
+
+              private void showMarks(int from, int to) {
+                  final Vision v = vision;
+                  main.post(() -> {
+                      if (!stopped && marks != null && v != null) {
+                          marks.show(v.top, (float) v.cell, from, to);
+                      }
+                  });
+              }
+
+              // ---------------------------------------------------------------- захват
+
+              private Bitmap snapshot() throws IOException {
+                  if (latest == null) {
+                      throw new IOException("Нет изображения. Проверь разрешение захвата.");
+                  }
+                  Image.Plane plane = latest.getPlanes()[0];
+                  if (plane.getPixelStride() != 4) {
+                      throw new IOException("Неподдерживаемый формат экрана");
+                  }
+                  int paddedWidth = plane.getRowStride() / 4;
+                  int need = paddedWidth * height * 4;
+                  ByteBuffer source = plane.getBuffer();
+                  source.rewind();
+                  ByteBuffer buffer = source;
+                  if (source.remaining() < need) {
+                      // Последняя строка буфера может быть короче шага строки.
+                      buffer = ByteBuffer.allocate(need);
+                      buffer.put(source);
+                      buffer.rewind();
+                  }
+                  Bitmap full = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888);
+                  full.copyPixelsFromBuffer(buffer);
+                  if (paddedWidth == width) return full;
+                  Bitmap cropped = Bitmap.createBitmap(full, 0, 0, width, height);
+                  full.recycle();
+                  return cropped;
+              }
+
+              private void capture(final int mode) {
+                  if (!busy.compareAndSet(false, true)) return;
+                  // Прячем панель и подсветку, чтобы они не попали в кадр.
+                  panel.setVisibility(View.INVISIBLE);
+                  marks.clear();
+                  marks.setVisibility(View.INVISIBLE);
+
+                  work.postDelayed(() -> {
+                      Bitmap image = null;
+                      try {
+                          image = snapshot();
+                          main.post(() -> {
+                              if (!stopped) panel.setVisibility(View.VISIBLE);
+                          });
+                          say("Анализирую…");
+                          process(image, mode);
+                      } catch (Exception e) {
+                          String message = e.getMessage() != null
+                              ? e.getMessage() : e.getClass().getSimpleName();
+                          if (e instanceof IOException && message.startsWith("Движок")) {
+                              resetEngine();
+                          }
+                          say("Не удалось: " + message);
+                      } finally {
+                          if (image != null) image.recycle();
+                          busy.set(false);
+                          main.post(() -> {
+                              if (!stopped) {
+                                  panel.setVisibility(View.VISIBLE);
+                                  marks.setVisibility(View.VISIBLE);
+                              }
+                          });
+                      }
+                  }, 350);
+              }
+
+              private void resetEngine() {
+                  if (engine != null) engine.close();
+                  engine = null;
+                  hint = null;
+              }
+
+              // ------------------------------------------------------------- логика
+
+              private void process(Bitmap image, int mode) throws Exception {
+                  if (engine == null) {
+                      engine = new Engine(
+                          getApplicationInfo().nativeLibraryDir + "/libstockfish.so");
+                  }
+
+                  if (mode == CALIBRATE) {
+                      vision = new Vision(image, START);
+                      history.clear();
+                      board = START.toCharArray();
+                      hint = null;
+                      engine.newGame();
+                      say("Калибровка готова.\nДумай сам, а если застрянешь — «Подсказка».");
+                      return;
+                  }
+                  if (vision == null) {
+                      throw new IOException("Сначала нужна калибровка на начальной позиции.");
+                  }
+
+                  char[] boardBefore = board.clone();
+                  List<String> before = new ArrayList<>(history);
+                  sync(vision.read(image));
+                  String feedback = review(before, boardBefore);
+
+                  if (history.size() % 2 == 1) {
+                      say(feedback + "Сейчас ход соперника. Дождись его ответа и нажми снова.");
+                      return;
+                  }
+
+                  if (hint == null || hintPly != history.size()) {
+                      hint = engine.analyse(history, 1200);
+                      hintPly = history.size();
+                  }
+                  String move = hint.move;
+                  if (move.equals("(none)") || move.equals("0000")) {
+                      say(feedback + "Нет допустимых ходов. Партия окончена.");
+                      return;
+                  }
+
+                  int from = square(move, 0);
+                  if (mode == HINT) {
+                      showMarks(from, -1);
+                      say(feedback + "Подсказка: подумай о фигуре на поле "
+                          + move.substring(0, 2) + " (" + name(board[from]) + ").\n"
+                          + "Куда её лучше поставить? «Ответ» покажет ход.");
+                  } else {
+                      showMarks(from, square(move, 2));
+                      say(feedback + "Лучший ход: " + moveText(move, board)
+                          + notes(move, board) + ".\nОценка: " + evalLine(hint.cp) + ".");
+                  }
+              }
+
+              /** Разбор хода игрока (белые) по сравнению с лучшим ходом движка. */
+              private String review(List<String> before, char[] boardBefore) throws Exception {
+                  int start = before.size();
+                  if (history.size() <= start || start % 2 != 0) return "";
+
+                  String played = history.get(start);
+                  Engine.Result best = (hint != null && hintPly == start)
+                      ? hint : engine.analyse(before, 600);
+                  if (played.equals(best.move)) return "✔ Твой прошлый ход — лучший!\n\n";
+
+                  ArrayList<String> after = new ArrayList<>(before);
+                  after.add(played);
+                  Engine.Result reply = engine.analyse(after, 600);
+                  if (reply.move.equals("(none)")) return "";
+
+                  int loss = Math.max(0, best.cp + reply.cp);
+                  String label = loss <= 40 ? "✔ Хороший ход"
+                      : loss <= 120 ? "Неточность"
+                      : loss <= 300 ? "Ошибка" : "Грубая ошибка";
+                  String text = "Твой прошлый ход " + played.substring(0, 2) + "→"
+                      + played.substring(2, 4) + ": " + label;
+                  if (loss > 40 && loss < 1500) {
+                      text += String.format(Locale.US, " (−%.1f)", loss / 100.0);
+                  }
+                  if (loss > 40) {
+                      text += "\nЛучше было: " + moveText(best.move, boardBefore);
+                  }
+                  return text + "\n\n";
+              }
+
+              /** Находит ходы (один или два полуходa), которые привели к observed. */
+              private void sync(char[] observed) throws Exception {
+                  if (Arrays.equals(board, observed)) return;
+                  List<String> legal = engine.legal(history);
+
+                  for (String move : legal) {
+                      if (Arrays.equals(apply(board, move), observed)) {
+                          history.add(move);
+                          board = observed;
+                          return;
+                      }
+                  }
+
+                  for (String first : legal) {
+                      char[] next = apply(board, first);
+                      ArrayList<String> trial = new ArrayList<>(history);
+                      trial.add(first);
+                      for (String second : engine.legal(trial)) {
+                          if (Arrays.equals(apply(next, second), observed)) {
+                              history.add(first);
+                              history.add(second);
+                              board = observed;
+                              return;
+                          }
+                      }
+                  }
+                  throw new IOException("Позиция не совпала с допустимыми ходами. "
+                      + "Дождись конца анимации и повтори. Если пропущено больше двух "
+                      + "полуходов, начни новую партию и калибровку.");
+              }
+
+              // ------------------------------------------------------ шахматные утилиты
+
+              private static int square(String move, int offset) {
+                  return (8 - (move.charAt(offset + 1) - '0')) * 8 + move.charAt(offset) - 'a';
+              }
+
+              private static char[] apply(char[] old, String move) {
+                  char[] result = old.clone();
+                  int from = square(move, 0);
+                  int to = square(move, 2);
+                  char piece = result[from];
+                  if (Character.toLowerCase(piece) == 'p' && from % 8 != to % 8
+                      && result[to] == '.') {
+                      result[(from / 8) * 8 + to % 8] = '.';
+                  }
+                  result[from] = '.';
+                  result[to] = piece;
+
+                  if (Character.toLowerCase(piece) == 'k' && Math.abs(to - from) == 2) {
+                      int rookFrom = from / 8 * 8 + (to > from ? 7 : 0);
+                      int rookTo = to > from ? to - 1 : to + 1;
+                      result[rookTo] = result[rookFrom];
+                      result[rookFrom] = '.';
+                  }
+                  if (move.length() == 5) {
+                      result[to] = Character.isUpperCase(piece)
+                          ? Character.toUpperCase(move.charAt(4)) : move.charAt(4);
+                  }
+                  return result;
+              }
+
+              private static String name(char piece) {
+                  switch (Character.toLowerCase(piece)) {
+                      case 'p': return "Пешка";
+                      case 'n': return "Конь";
+                      case 'b': return "Слон";
+                      case 'r': return "Ладья";
+                      case 'q': return "Ферзь";
+                      default: return "Король";
+                  }
+              }
+
+              private static String accusative(char piece) {
+                  switch (Character.toLowerCase(piece)) {
+                      case 'p': return "пешку";
+                      case 'n': return "коня";
+                      case 'b': return "слона";
+                      case 'r': return "ладью";
+                      case 'q': return "ферзя";
+                      default: return "короля";
+                  }
+              }
+
+              private static String moveText(String move, char[] b) {
+                  return name(b[square(move, 0)]) + " " + move.substring(0, 2)
+                      + " → " + move.substring(2, 4);
+              }
+
+              private static String notes(String move, char[] b) {
+                  char piece = Character.toLowerCase(b[square(move, 0)]);
+                  char target = b[square(move, 2)];
+                  ArrayList<String> list = new ArrayList<>();
+                  if (piece == 'k' && Math.abs(square(move, 2) - square(move, 0)) == 2) {
+                      list.add("рокировка");
+                  } else if (target != '.') {
+                      list.add("берёт " + accusative(target));
+                  } else if (piece == 'p' && move.charAt(0) != move.charAt(2)) {
+                      list.add("взятие на проходе");
+                  }
+                  if (move.length() == 5) list.add("превращение в " + accusative(move.charAt(4)));
+                  return list.isEmpty() ? "" : " (" + String.join(", ", list) + ")";
+              }
+
+              /** Оценка для стороны, чей ход (то есть для игрока). */
+              private static String evalLine(int cp) {
+                  if (Math.abs(cp) > 29000) {
+                      int moves = 30000 - Math.abs(cp);
+                      return cp > 0 ? "у тебя мат в " + moves : "сопернику виден мат в " + moves;
+                  }
+                  String text;
+                  if (cp > 300) text = "у тебя большое преимущество";
+                  else if (cp > 100) text = "у тебя преимущество";
+                  else if (cp > 30) text = "у тебя небольшое преимущество";
+                  else if (cp >= -30) text = "позиция равная";
+                  else if (cp >= -100) text = "у соперника небольшое преимущество";
+                  else if (cp >= -300) text = "у соперника преимущество";
+                  else text = "у соперника большое преимущество";
+                  return text + String.format(Locale.US, " (%+.1f)", cp / 100.0);
+              }
+
+              // --------------------------------------------------------------- конец
+
+              @Override public void onDestroy() {
+                  stopped = true;
+                  if (engine != null) engine.close();
+                  if (display != null) display.release();
+                  if (projection != null) projection.stop();
+                  if (work != null) {
+                      work.post(() -> {
+                          if (latest != null) latest.close();
+                          if (reader != null) reader.close();
+                      });
+                  }
+                  if (thread != null) thread.quitSafely();
+                  if (windows != null) {
+                      try {
+                          if (panel != null) windows.removeView(panel);
+                      } catch (Exception ignored) {
+                      }
+                      try {
+                          if (marks != null) windows.removeView(marks);
+                      } catch (Exception ignored) {
+                      }
+                  }
+                  super.onDestroy();
+              }
+          }
+          EOF_FILE_6
+          mkdir -p "$(dirname app/src/main/java/ru/chesscoach/Engine.java)"
+          cat > app/src/main/java/ru/chesscoach/Engine.java <<'EOF_FILE_7'
+          // SPDX-License-Identifier: GPL-3.0-or-later
+          package ru.chesscoach;
+
+          import java.io.BufferedReader;
+          import java.io.IOException;
+          import java.io.InputStreamReader;
+          import java.io.OutputStreamWriter;
+          import java.io.PrintWriter;
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.concurrent.BlockingQueue;
+          import java.util.concurrent.LinkedBlockingQueue;
+          import java.util.concurrent.TimeUnit;
+
+          /** Обёртка над процессом Stockfish (протокол UCI). */
+          class Engine {
+              /** Результат анализа: лучший ход и оценка в сотых пешки для стороны, чей ход. */
+              static class Result {
+                  String move = "(none)";
+                  int cp;
+              }
+
+              private final Process process;
+              private final PrintWriter input;
+              private final BlockingQueue<String> output = new LinkedBlockingQueue<>();
+
+              Engine(String path) throws Exception {
+                  final Process p = new ProcessBuilder(path).redirectErrorStream(true).start();
+                  process = p;
+                  input = new PrintWriter(new OutputStreamWriter(p.getOutputStream()), true);
+
+                  Thread pump = new Thread(() -> {
+                      try (BufferedReader lines = new BufferedReader(
+                          new InputStreamReader(p.getInputStream()))) {
+                          String line;
+                          while ((line = lines.readLine()) != null) output.offer(line);
+                      } catch (IOException ignored) {
+                      } finally {
+                          output.offer("#EOF");
+                      }
+                  });
+                  pump.setDaemon(true);
+                  pump.start();
+
+                  send("uci");
+                  waitFor("uciok", 8000);
+                  send("setoption name Threads value 2");
+                  send("setoption name Hash value 64");
+                  send("isready");
+                  waitFor("readyok", 8000);
+              }
+
+              void send(String command) throws IOException {
+                  input.println(command);
+                  if (input.checkError()) throw new IOException("Движок: ошибка связи");
+              }
+
+              private String line(long deadline) throws Exception {
+                  long remaining = deadline - System.currentTimeMillis();
+                  if (remaining <= 0) throw new IOException("Движок не ответил вовремя");
+                  String text = output.poll(remaining, TimeUnit.MILLISECONDS);
+                  if (text == null) throw new IOException("Движок не ответил вовремя");
+                  if (text.equals("#EOF")) throw new IOException("Движок остановился");
+                  return text.trim();
+              }
+
+              private String waitFor(String prefix, long timeout) throws Exception {
+                  long deadline = System.currentTimeMillis() + timeout;
+                  while (true) {
+                      String text = line(deadline);
+                      if (text.startsWith(prefix)) return text;
+                  }
+              }
+
+              void newGame() throws Exception {
+                  send("ucinewgame");
+                  send("isready");
+                  waitFor("readyok", 8000);
+              }
+
+              private void position(List<String> moves) throws IOException {
+                  output.clear();
+                  send("position startpos"
+                      + (moves.isEmpty() ? "" : " moves " + String.join(" ", moves)));
+              }
+
+              /** Все допустимые ходы в позиции после moves. */
+              List<String> legal(List<String> moves) throws Exception {
+                  position(moves);
+                  send("go perft 1");
+                  ArrayList<String> result = new ArrayList<>();
+                  long deadline = System.currentTimeMillis() + 8000;
+                  while (true) {
+                      String text = line(deadline);
+                      if (text.startsWith("Nodes searched")) return result;
+                      if (text.matches("^[a-h][1-8][a-h][1-8][qrbn]?:.*")) {
+                          result.add(text.substring(0, text.indexOf(':')));
+                      }
+                  }
+              }
+
+              /** Лучший ход и оценка позиции за ms миллисекунд. */
+              Result analyse(List<String> moves, int ms) throws Exception {
+                  position(moves);
+                  send("go movetime " + ms);
+                  long deadline = System.currentTimeMillis() + ms + 10000;
+                  Result result = new Result();
+                  while (true) {
+                      String text = line(deadline);
+                      if (text.startsWith("bestmove")) {
+                          String[] parts = text.split("\\s+");
+                          if (parts.length > 1) result.move = parts[1];
+                          return result;
+                      }
+                      if (text.startsWith("info") && text.contains(" score ")
+                          && !text.contains("bound")) {
+                          String[] t = text.split("\\s+");
+                          for (int i = 0; i + 2 < t.length; i++) {
+                              if (!t[i].equals("score")) continue;
+                              try {
+                                  int value = Integer.parseInt(t[i + 2]);
+                                  if (t[i + 1].equals("cp")) {
+                                      result.cp = value;
+                                  } else if (t[i + 1].equals("mate")) {
+                                      result.cp = value > 0 ? 30000 - value : -30000 - value;
+                                  }
+                              } catch (NumberFormatException ignored) {
+                              }
+                              break;
+                          }
+                      }
+                  }
+              }
+
+              void close() {
+                  try {
+                      input.println("quit");
+                  } catch (Exception ignored) {
+                  }
+                  process.destroy();
+              }
+          }
+          EOF_FILE_7
+          mkdir -p "$(dirname app/src/main/java/ru/chesscoach/Vision.java)"
+          cat > app/src/main/java/ru/chesscoach/Vision.java <<'EOF_FILE_8'
+          // SPDX-License-Identifier: GPL-3.0-or-later
+          package ru.chesscoach;
+
+          import android.graphics.Bitmap;
+          import android.graphics.Color;
+
+          import java.io.IOException;
+          import java.util.LinkedHashMap;
+          import java.util.Map;
+
+          /**
+           * Распознавание доски по скриншоту. Калибруется на начальной позиции:
+           * запоминает вид каждой фигуры, затем сравнивает с ним поля доски.
+           */
+          class Vision {
+              private static final int N = 28;
+              private static final int MIN_CONTRAST = 110;
+
+              final int width;
+              final int height;
+              final int top;
+              final double cell;
+              private final LinkedHashMap<Character, float[]> templates = new LinkedHashMap<>();
+
+              Vision(Bitmap image, String initial) throws IOException {
+                  width = image.getWidth();
+                  height = image.getHeight();
+                  cell = width / 8.0;
+                  top = findTop(image);
+
+                  for (int i = 0; i < 64; i++) {
+                      char piece = initial.charAt(i);
+                      if (piece != '.' && !templates.containsKey(piece)) {
+                          float[] feature = feature(image, i);
+                          if (energy(feature) < 0.04) {
+                              throw new IOException("Для калибровки нужна начальная позиция");
+                          }
+                          templates.put(piece, feature);
+                      }
+                  }
+              }
+
+              private static int distance(int a, int b) {
+                  return Math.abs(Color.red(a) - Color.red(b))
+                      + Math.abs(Color.green(a) - Color.green(b))
+                      + Math.abs(Color.blue(a) - Color.blue(b));
+              }
+
+              private int pixel(Bitmap image, double x, double y) {
+                  return image.getPixel(
+                      Math.max(0, Math.min(width - 1, (int) x)),
+                      Math.max(0, Math.min(height - 1, (int) y)));
+              }
+
+              /** Ищет верхний край доски: 64 поля двух чередующихся цветов на всю ширину. */
+              private int findTop(Bitmap image) throws IOException {
+                  double bestScore = -Double.MAX_VALUE;
+                  int best = -1;
+                  for (int y = 0; y <= height - width; y++) {
+                      int a = pixel(image, 0.94 * cell, y + 0.43 * cell);
+                      int b = pixel(image, 1.94 * cell, y + 0.43 * cell);
+                      if (distance(a, b) < MIN_CONTRAST) continue;
+
+                      double error = 0;
+                      for (int r = 0; r < 8; r++) {
+                          for (int c = 0; c < 8; c++) {
+                              error += distance(
+                                  pixel(image, (c + 0.94) * cell, y + (r + 0.43) * cell),
+                                  (r + c) % 2 == 0 ? a : b);
+                          }
+                      }
+                      if (error > 64 * 25) continue;
+
+                      double edge = 0;
+                      for (int r = 1; r < 8; r++) {
+                          edge += distance(
+                              pixel(image, 0.94 * cell, y + r * cell - 2),
+                              pixel(image, 0.94 * cell, y + r * cell + 2));
+                      }
+                      double score = edge - 3 * error;
+                      if (edge > 7 * MIN_CONTRAST && score > bestScore) {
+                          bestScore = score;
+                          best = y;
+                      }
+                  }
+                  if (best < 0) {
+                      throw new IOException("Не найдена доска. Нужна начальная позиция, "
+                          + "доска на всю ширину, белые снизу.");
+                  }
+                  return best;
+              }
+
+              private float[] feature(Bitmap image, int square) {
+                  int row = square / 8;
+                  int col = square % 8;
+                  int background = pixel(image, (col + 0.95) * cell, top + (row + 0.25) * cell);
+                  float[] result = new float[N * N];
+                  for (int y = 0; y < N; y++) {
+                      for (int x = 0; x < N; x++) {
+                          int color = pixel(image,
+                              (col + 0.10 + 0.72 * (x + 0.5) / N) * cell,
+                              top + (row + 0.07 + 0.86 * (y + 0.5) / N) * cell);
+                          if (distance(color, background) > 25) {
+                              float light = (Color.red(color) + Color.green(color)
+                                  + Color.blue(color)) / 765f;
+                              result[y * N + x] = 0.30f + 0.70f * light;
+                          }
+                      }
+                  }
+                  return result;
+              }
+
+              private static float energy(float[] feature) {
+                  float sum = 0;
+                  for (float value : feature) sum += value;
+                  return sum / feature.length;
+              }
+
+              private static float difference(float[] a, float[] b) {
+                  float sum = 0;
+                  for (int i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+                  return sum / a.length;
+              }
+
+              /** Читает позицию: 64 символа, a8 первым; заглавные — белые, '.' — пусто. */
+              char[] read(Bitmap image) throws IOException {
+                  if (image.getWidth() != width || image.getHeight() != height) {
+                      throw new IOException("Размер экрана изменился. Перезапусти помощника.");
+                  }
+                  char[] result = new char[64];
+                  int whiteKings = 0;
+                  int blackKings = 0;
+                  for (int i = 0; i < 64; i++) {
+                      float[] feature = feature(image, i);
+                      if (energy(feature) < 0.018) {
+                          result[i] = '.';
+                          continue;
+                      }
+                      float best = Float.MAX_VALUE;
+                      float second = Float.MAX_VALUE;
+                      char piece = '?';
+                      for (Map.Entry<Character, float[]> entry : templates.entrySet()) {
+                          float score = difference(feature, entry.getValue());
+                          if (score < best) {
+                              second = best;
+                              best = score;
+                              piece = entry.getKey();
+                          } else if (score < second) {
+                              second = score;
+                          }
+                      }
+                      if (best > 0.11 || second - best < 0.0015) {
+                          String name = "" + (char) ('a' + i % 8) + (8 - i / 8);
+                          throw new IOException("Неуверенное распознавание поля " + name
+                              + ". Дождись конца анимации и повтори.");
+                      }
+                      result[i] = piece;
+                      if (piece == 'K') whiteKings++;
+                      if (piece == 'k') blackKings++;
+                  }
+                  if (whiteKings != 1 || blackKings != 1) {
+                      throw new IOException("Не удалось уверенно распознать обоих королей");
+                  }
+                  return result;
+              }
+          }
+          EOF_FILE_8
+          mkdir -p "$(dirname app/src/main/java/ru/chesscoach/Marks.java)"
+          cat > app/src/main/java/ru/chesscoach/Marks.java <<'EOF_FILE_9'
+          // SPDX-License-Identifier: GPL-3.0-or-later
+          package ru.chesscoach;
+
+          import android.content.Context;
+          import android.graphics.Canvas;
+          import android.graphics.Color;
+          import android.graphics.Paint;
+          import android.view.View;
+
+          /** Прозрачный слой поверх экрана: подсвечивает поля подсказки. */
+          class Marks extends View {
+              private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Paint arrow = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private float top;
+              private float cell;
+              private int from = -1;
+              private int to = -1;
+
+              Marks(Context context) {
+                  super(context);
+                  fill.setStyle(Paint.Style.FILL);
+                  stroke.setStyle(Paint.Style.STROKE);
+                  arrow.setStyle(Paint.Style.STROKE);
+                  arrow.setStrokeCap(Paint.Cap.ROUND);
+              }
+
+              void show(float top, float cell, int from, int to) {
+                  this.top = top;
+                  this.cell = cell;
+                  this.from = from;
+                  this.to = to;
+                  invalidate();
+              }
+
+              void clear() {
+                  from = -1;
+                  to = -1;
+                  invalidate();
+              }
+
+              private void square(Canvas canvas, int index, int fillColor, int lineColor) {
+                  float left = (index % 8) * cell;
+                  float y = top + (index / 8) * cell;
+                  fill.setColor(fillColor);
+                  canvas.drawRect(left, y, left + cell, y + cell, fill);
+                  stroke.setColor(lineColor);
+                  stroke.setStrokeWidth(Math.max(4f, cell * 0.06f));
+                  float half = stroke.getStrokeWidth() / 2f;
+                  canvas.drawRect(left + half, y + half, left + cell - half, y + cell - half, stroke);
+              }
+
+              @Override protected void onDraw(Canvas canvas) {
+                  if (from < 0 || cell <= 0) return;
+                  square(canvas, from, Color.argb(110, 255, 193, 7), Color.rgb(255, 193, 7));
+                  if (to < 0) return;
+                  square(canvas, to, Color.argb(110, 76, 175, 80), Color.rgb(76, 175, 80));
+
+                  float x1 = (from % 8 + 0.5f) * cell;
+                  float y1 = top + (from / 8 + 0.5f) * cell;
+                  float x2 = (to % 8 + 0.5f) * cell;
+                  float y2 = top + (to / 8 + 0.5f) * cell;
+                  arrow.setColor(Color.argb(190, 76, 175, 80));
+                  arrow.setStrokeWidth(cell * 0.14f);
+                  canvas.drawLine(x1, y1, x2, y2, arrow);
+                  fill.setColor(Color.argb(220, 76, 175, 80));
+                  canvas.drawCircle(x2, y2, cell * 0.17f, fill);
+              }
+          }
+          EOF_FILE_9
+
+
+      - name: Build Stockfish 10 for ARM64
+        run: |
+          set -e
+          git clone --depth 1 --branch sf_10 \
+            https://github.com/official-stockfish/Stockfish.git \
+            stockfish-src
+
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          mkdir -p app/src/main/assets
+
+          CXX="$ANDROID_HOME/ndk/28.0.13004108/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang++"
+
+          "$CXX" \
+            -O3 -std=c++11 -DNDEBUG \
+            -DIS_64BIT -DUSE_PTHREADS \
+            -pthread -fPIE -pie -static-libstdc++ \
+            -Wl,-z,max-page-size=16384 \
+            -Wl,-z,common-page-size=16384 \
+            stockfish-src/src/*.cpp \
+            stockfish-src/src/syzygy/tbprobe.cpp \
+            -o app/src/main/jniLibs/arm64-v8a/libstockfish.so
+
+          cp stockfish-src/Copying.txt LICENSE
+          cp LICENSE app/src/main/assets/Stockfish-LICENSE.txt
+
+      - name: Build APK
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Package corresponding source
+        run: |
+          tar \
+            --exclude='stockfish-src/.git' \
+            --exclude='app/build' \
+            --exclude='app/src/main/jniLibs' \
+            -czf chess-coach-source.tar.gz \
+            .github app build.gradle settings.gradle \
+            gradle.properties stockfish-src LICENSE
+
+      - name: Upload APK and source
+        uses: actions/upload-artifact@v4
+        with:
+          name: chess-coach
+          retention-days: 7
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            chess-coach-source.tar.gz
+```
