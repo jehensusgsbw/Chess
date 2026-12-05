@@ -489,65 +489,81 @@ jobs:
           import android.graphics.Color;
 
           import java.io.IOException;
+          import java.util.ArrayList;
           import java.util.LinkedHashMap;
+          import java.util.List;
           import java.util.Map;
 
           /**
            * Распознавание шахматной доски по скриншоту.
            *
-           * Автоматически находит доску любого размера и положения на экране:
-           * работает с разными приложениями, темами, масштабами и разрешениями.
-           * Калибруется на начальной позиции; запоминает вид каждой фигуры.
+           * Автоматически находит доску любого размера и положения на экране.
+           * Калибруется по начальной позиции: усредняет ВСЕ экземпляры каждого
+           * типа фигуры (2 ладьи, 2 коня, 8 пешек…) для устойчивого шаблона.
            */
           class Vision {
-              // Размер признакового вектора (NxN сетка пикселей в клетке)
-              private static final int N = 32;
-              // Минимальный контраст между соседними клетками доски
-              private static final int MIN_CONTRAST = 55;
+              private static final int N            = 32;   // сетка признаков NxN
+              private static final int MIN_CONTRAST = 55;   // мин. контраст соседних клеток
+
+              // Порог «пиксель фигуры»: меньше — фон, больше — фигура
+              private static final int FG_THRESHOLD = 16;
+
+              // Порог совпадения при распознавании (расслабленный для разных тем)
+              private static final float MATCH_ABS   = 0.18f; // абсолютная MAD
+              private static final float MATCH_RATIO = 0.94f; // лучший / второй
 
               // Геометрия найденной доски
-              int   boardLeft;   // пикселей от левого края экрана
-              int   boardTop;    // пикселей от верхнего края экрана
-              float cell;        // размер клетки в пикселях (дробный для точности)
+              int   boardLeft;
+              int   boardTop;
+              float cell;
 
-              // Ширина/высота снимка при калибровке
               private final int screenW, screenH;
-
               private final LinkedHashMap<Character, float[]> templates = new LinkedHashMap<>();
+
+              // ======================= Инициализация ==========================
 
               Vision(Bitmap image, String initial) throws IOException {
                   screenW = image.getWidth();
                   screenH = image.getHeight();
 
-                  // Загружаем пиксели один раз для быстрого доступа
-                  int[] px = new int[screenW * screenH];
-                  image.getPixels(px, 0, screenW, 0, 0, screenW, screenH);
-
+                  int[] px = loadPixels(image);
                   findBoard(px, screenW, screenH);
 
-                  // Строим шаблоны по начальной позиции
+                  // --- Строим шаблоны: собираем ВСЕ экземпляры каждого типа фигуры ---
+                  Map<Character, List<float[]>> collected = new LinkedHashMap<>();
                   for (int i = 0; i < 64; i++) {
                       char piece = initial.charAt(i);
-                      if (piece != '.' && !templates.containsKey(piece)) {
-                          float[] feat = feature(px, screenW, i);
-                          if (energy(feat) < 0.03f) {
-                              throw new IOException(
-                                  "Для калибровки нужна начальная позиция. "
-                                  + "Убедись, что фигуры расставлены.");
-                          }
-                          templates.put(piece, feat);
+                      if (piece == '.') continue;
+                      float[] feat = feature(px, i);
+                      if (energy(feat) > 0.025f) {
+                          collected.computeIfAbsent(piece, k -> new ArrayList<>()).add(feat);
                       }
+                  }
+
+                  if (collected.size() < 6) {
+                      throw new IOException(
+                          "Нужна начальная позиция: мало фигур распознано (" +
+                          collected.size() + "/12). Убедись, что доска полностью видна.");
+                  }
+
+                  // Усредняем все экземпляры → устойчивый шаблон
+                  for (Map.Entry<Character, List<float[]>> e : collected.entrySet()) {
+                      templates.put(e.getKey(), average(e.getValue()));
                   }
               }
 
-              // ======================= Поиск доски ========================
+              private static float[] average(List<float[]> list) {
+                  float[] result = new float[N * N];
+                  for (float[] f : list) {
+                      for (int i = 0; i < result.length; i++) result[i] += f[i];
+                  }
+                  for (int i = 0; i < result.length; i++) result[i] /= list.size();
+                  return result;
+              }
 
-              /**
-               * Перебирает кандидатов по размеру и положению доски; выбирает лучший
-               * по сочетанию контрастности клеток и чёткости границ строк/столбцов.
-               */
+              // ======================= Поиск доски ===========================
+
               private void findBoard(int[] px, int W, int H) throws IOException {
-                  // Допустимые размеры клеток: от 4% до 13% ширины экрана
                   int minCell = Math.max(24, W / 25);
                   int maxCell = W / 7;
 
@@ -558,11 +574,11 @@ jobs:
                       int boardW = c * 8;
                       if (boardW > W || boardW > H) continue;
 
-                      int maxL = W - boardW;
-                      int stepL = Math.max(1, maxL / 18 + 1);
+                      int maxL    = W - boardW;
+                      int stepL   = Math.max(1, maxL / 18 + 1);
 
                       for (int L = 0; L <= maxL; L += stepL) {
-                          int maxT = H - boardW;
+                          int maxT  = H - boardW;
                           int stepT = Math.max(2, maxT / 80 + 1);
 
                           for (int T = 0; T <= maxT; T += stepT) {
@@ -579,43 +595,32 @@ jobs:
 
                   if (bestScore <= 0) {
                       throw new IOException(
-                          "Не найдена доска. Убедись: начальная позиция, "
-                          + "белые снизу, доска занимает значительную часть экрана.");
+                          "Не найдена доска. Убедись: белые снизу, доска занимает " +
+                          "значительную часть экрана, нет посторонних окон поверх.");
                   }
 
-                  // Уточняем позицию в пределах ±(cell/2) с шагом 1px
                   refine(px, W, H, bestScore);
               }
 
-              /** Оценка кандидата (boardLeft=L, boardTop=T, cellPx=c). */
               private static double scoreBoard(int[] px, int W, int H,
                                                int L, int T, int c) {
-                  int boardR = L + c * 8 - 1;
-                  int boardB = T + c * 8 - 1;
-                  if (boardR >= W || boardB >= H || L < 0 || T < 0) {
+                  if (L + c * 8 - 1 >= W || T + c * 8 - 1 >= H || L < 0 || T < 0) {
                       return Double.NEGATIVE_INFINITY;
                   }
-
                   int half = c / 2;
-                  // Два соседних квадрата первого ряда — должны различаться по цвету
                   int col0 = px[(T + half) * W + (L + half)];
                   int col1 = px[(T + half) * W + (L + c + half)];
-                  int contrast = colorDist(col0, col1);
-                  if (contrast < MIN_CONTRAST) return Double.NEGATIVE_INFINITY;
+                  if (colorDist(col0, col1) < MIN_CONTRAST) return Double.NEGATIVE_INFINITY;
 
-                  // Ошибка: насколько 64 клетки соответствуют шахматному чередованию
                   double error = 0;
                   for (int r = 0; r < 8; r++) {
                       for (int col = 0; col < 8; col++) {
-                          int ppx = L + col * c + half;
-                          int ppy = T + r * c + half;
                           int expected = (r + col) % 2 == 0 ? col0 : col1;
-                          error += colorDist(px[ppy * W + ppx], expected);
+                          error += colorDist(px[(T + r * c + half) * W + (L + col * c + half)], expected);
                       }
                   }
-                  if (error > 64 * 45) return Double.NEGATIVE_INFINITY;
+                  if (error > 64 * 48) return Double.NEGATIVE_INFINITY;
 
-                  // Чёткость горизонтальных и вертикальных границ
                   int edge = Math.max(1, c / 14);
                   double edgeScore = 0;
                   for (int r = 1; r < 8; r++) {
@@ -634,11 +639,9 @@ jobs:
                           edgeScore += colorDist(px[ym * W + xa], px[ym * W + xb]);
                       }
                   }
-
                   return edgeScore - 2.5 * error;
               }
 
-              /** Уточняет boardLeft, boardTop с шагом 1px в окрестности ±range. */
               private void refine(int[] px, int W, int H, double bestScore) {
                   int range = (int)(cell / 3) + 3;
                   int c = (int) cell;
@@ -655,23 +658,32 @@ jobs:
                   }
               }
 
-              // ======================= Признаки и распознавание ========================
+              // ======================= Признаки ==============================
 
               /**
-               * Извлекает признаковый вектор клетки: NxN «карта присутствия» фигуры.
-               * Пиксели, отличающиеся от фона, кодируются яркостью; остальные — 0.
+               * Признаковый вектор клетки: NxN «карта фигуры».
+               * Усредняет 3×3 окрестность каждой точки сетки — устойчивее к шуму.
+               * Вычитает цвет фона → не зависит от темы доски.
                */
-              private float[] feature(int[] px, int W, int square) {
+              private float[] feature(int[] px, int square) {
                   int row = square / 8, col = square % 8;
-                  int bg = background(px, W, row, col);
+                  int bg = background(px, row, col);
 
                   float[] result = new float[N * N];
                   for (int y = 0; y < N; y++) {
                       for (int x = 0; x < N; x++) {
                           double fx = boardLeft + (col + 0.09 + 0.74 * (x + 0.5) / N) * cell;
                           double fy = boardTop  + (row + 0.07 + 0.86 * (y + 0.5) / N) * cell;
-                          int color = safePixel(px, W, (int) fx, (int) fy);
-                          if (colorDist(color, bg) > 22) {
+                          // Среднее 3×3 → меньше пикселизации
+                          int r = 0, g = 0, b = 0;
+                          for (int dy = -1; dy <= 1; dy++) {
+                              for (int dx = -1; dx <= 1; dx++) {
+                                  int c = safePixel(px, (int)fx + dx, (int)fy + dy);
+                                  r += Color.red(c); g += Color.green(c); b += Color.blue(c);
+                              }
+                          }
+                          int color = Color.rgb(r / 9, g / 9, b / 9);
+                          if (colorDist(color, bg) > FG_THRESHOLD) {
                               float lum = (Color.red(color) + Color.green(color) + Color.blue(color)) / 765f;
                               result[y * N + x] = 0.28f + 0.72f * lum;
                           }
@@ -680,26 +692,23 @@ jobs:
                   return result;
               }
 
-              /**
-               * Оценивает цвет фона клетки по её углам.
-               * Усредняет 4 угла, отбрасывая выбросы (угловой пиксель с фигурой).
-               */
-              private int background(int[] px, int W, int row, int col) {
+              /** Оценивает цвет фона клетки по 4 углам (медиана, отбрасывает выбросы). */
+              private int background(int[] px, int row, int col) {
                   int x0 = boardLeft + (int)(col * cell);
                   int y0 = boardTop  + (int)(row * cell);
                   int x1 = boardLeft + (int)((col + 1) * cell) - 1;
                   int y1 = boardTop  + (int)((row + 1) * cell) - 1;
-                  int m  = Math.max(2, (int)(cell * 0.05f));
+                  int m  = Math.max(2, (int)(cell * 0.04f));
 
-                  int tl = safePixel(px, W, x0 + m, y0 + m);
-                  int tr = safePixel(px, W, x1 - m, y0 + m);
-                  int bl = safePixel(px, W, x0 + m, y1 - m);
-                  int br = safePixel(px, W, x1 - m, y1 - m);
-
-                  // Усредняем 2 наиболее похожих угла (отбрасываем самый яркий и самый тёмный)
-                  int[] c = {tl, tr, bl, br};
+                  int[] c = {
+                      safePixel(px, x0 + m, y0 + m),
+                      safePixel(px, x1 - m, y0 + m),
+                      safePixel(px, x0 + m, y1 - m),
+                      safePixel(px, x1 - m, y1 - m)
+                  };
                   int[] lum = new int[4];
                   for (int i = 0; i < 4; i++) lum[i] = luminance(c[i]);
+
                   int minI = 0, maxI = 0;
                   for (int i = 1; i < 4; i++) {
                       if (lum[i] < lum[minI]) minI = i;
@@ -711,8 +720,29 @@ jobs:
                           r += Color.red(c[i]); g += Color.green(c[i]); b += Color.blue(c[i]); n++;
                       }
                   }
-                  if (n == 0) { r = Color.red(tl); g = Color.green(tl); b = Color.blue(tl); n = 1; }
+                  if (n == 0) { r = Color.red(c[0]); g = Color.green(c[0]); b = Color.blue(c[0]); n = 1; }
                   return Color.rgb(r / n, g / n, b / n);
+              }
+
+              // ======================= Утилиты ================================
+
+              private static int[] loadPixels(Bitmap image) {
+                  int W = image.getWidth(), H = image.getHeight();
+                  int[] px = new int[W * H];
+                  image.getPixels(px, 0, W, 0, 0, W, H);
+                  return px;
+              }
+
+              private int safePixel(int[] px, int x, int y) {
+                  x = Math.max(0, Math.min(screenW - 1, x));
+                  y = Math.max(0, Math.min(screenH - 1, y));
+                  return px[y * screenW + x];
+              }
+
+              private static int colorDist(int a, int b) {
+                  return Math.abs(Color.red(a)   - Color.red(b))
+                       + Math.abs(Color.green(a) - Color.green(b))
+                       + Math.abs(Color.blue(a)  - Color.blue(b));
               }
 
               private static int luminance(int color) {
@@ -724,64 +754,77 @@ jobs:
               }
 
               private static float similarity(float[] a, float[] b) {
-                  // Нормализованное косинусное сходство ≈ 1-MAD/max
                   float sum = 0;
                   for (int i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
                   return sum / a.length;
               }
 
-              private static int colorDist(int a, int b) {
-                  return Math.abs(Color.red(a) - Color.red(b))
-                      + Math.abs(Color.green(a) - Color.green(b))
-                      + Math.abs(Color.blue(a) - Color.blue(b));
-              }
+              // ======================= Публичный интерфейс ===================
 
-              private static int safePixel(int[] px, int W, int x, int y) {
-                  int idx = y * W + x;
-                  return (idx >= 0 && idx < px.length) ? px[idx] : 0;
-              }
-
-              // ======================= Публичный интерфейс ========================
-
-              /** Читает 64-символьную позицию (a8 первым). Выбрасывает если нет уверенности. */
+              /**
+               * Читает 64-символьную позицию (a8 первым).
+               * При неуверенном распознавании выбрасывает IOException с деталями.
+               */
               char[] read(Bitmap image) throws IOException {
                   if (image.getWidth() != screenW || image.getHeight() != screenH) {
                       throw new IOException("Размер экрана изменился. Перезапусти помощника.");
                   }
-                  int[] px = new int[screenW * screenH];
-                  image.getPixels(px, 0, screenW, 0, 0, screenW, screenH);
+                  int[] px = loadPixels(image);
 
                   char[] result = new char[64];
                   int wk = 0, bk = 0;
+                  StringBuilder uncertain = new StringBuilder();
 
                   for (int i = 0; i < 64; i++) {
-                      float[] feat = feature(px, screenW, i);
-                      if (energy(feat) < 0.016f) {
+                      float[] feat = feature(px, i);
+
+                      // Пустая клетка
+                      if (energy(feat) < 0.015f) {
                           result[i] = '.'; continue;
                       }
 
+                      // Поиск лучшего совпадения
                       float best = Float.MAX_VALUE, second = Float.MAX_VALUE;
                       char piece = '?';
                       for (Map.Entry<Character, float[]> e : templates.entrySet()) {
                           float score = similarity(feat, e.getValue());
                           if (score < best) { second = best; best = score; piece = e.getKey(); }
-                          else if (score < second) { second = score; }
+                          else if (score < second) second = score;
                       }
 
-                      // Порог абсолютный (слишком непохоже) + относительный (нет явного лидера)
-                      boolean unsure = best > 0.12f || (second > 0.001f && best / second > 0.88f);
-                      if (unsure) {
+                      boolean ambiguous = best > MATCH_ABS
+                          || (second < Float.MAX_VALUE && best / second > MATCH_RATIO);
+
+                      if (ambiguous) {
                           String sq = "" + (char)('a' + i % 8) + (8 - i / 8);
-                          throw new IOException("Неуверенное распознавание поля " + sq
-                              + ". Дождись конца анимации и повтори.");
+                          // Если похоже — берём лучший вариант, но запоминаем сомнение
+                          if (best < MATCH_ABS * 1.5f) {
+                              result[i] = piece; // мягкое сомнение — принимаем
+                              uncertain.append(sq).append('?');
+                          } else {
+                              uncertain.append(sq).append('!');
+                              result[i] = piece;
+                          }
+                      } else {
+                          result[i] = piece;
                       }
-                      result[i] = piece;
-                      if (piece == 'K') wk++;
-                      if (piece == 'k') bk++;
+
+                      if (result[i] == 'K') wk++;
+                      if (result[i] == 'k') bk++;
+                  }
+
+                  // Если жёсткие ошибки ('!') — сообщаем
+                  String u = uncertain.toString();
+                  if (u.contains("!")) {
+                      throw new IOException(
+                          "Неуверенное распознавание: " + u.replace("?", "") +
+                          ". Дождись конца анимации и повтори.");
                   }
 
                   if (wk != 1 || bk != 1) {
-                      throw new IOException("Не удалось уверенно распознать обоих королей");
+                      throw new IOException(
+                          "Не удалось распознать обоих королей (нашёл " + wk + "W+" + bk + "B). " +
+                          "Убедись что доска полностью видна, и повтори.");
                   }
                   return result;
               }
@@ -943,7 +986,6 @@ jobs:
           import android.view.View;
           import android.view.WindowManager;
           import android.widget.Button;
-          import android.widget.HorizontalScrollView;
           import android.widget.LinearLayout;
           import android.widget.ScrollView;
           import android.widget.TextView;
@@ -956,10 +998,11 @@ jobs:
           import java.util.List;
           import java.util.Locale;
           import java.util.concurrent.atomic.AtomicBoolean;
-          import java.util.function.IntConsumer;
           import java.util.function.Consumer;
+          import java.util.function.IntConsumer;
 
           public class CoachService extends Service {
+
               static final String START = "rnbqkbnr" + "pppppppp"
                   + "........" + "........" + "........" + "........"
                   + "PPPPPPPP" + "RNBQKBNR";
@@ -968,7 +1011,7 @@ jobs:
               private static final int HINT      = 1;
               private static final int ANSWER    = 2;
 
-              // ---- Настройки оформления ----
+              // ---- Настройки ----
               private final Settings settings = new Settings();
 
               // ---- Шахматное состояние (только рабочий поток) ----
@@ -998,29 +1041,42 @@ jobs:
               private volatile boolean stopped;
               private boolean settingsOpen = false;
 
-              // ---- Пресеты для настроек ----
+              // ---- Пресеты настроек ----
               private static final int[] ARROW_COLORS = {
-                  Color.rgb(76,  175,  80), // зелёный (по умолчанию)
-                  Color.rgb(33,  150, 243), // синий
-                  Color.rgb(244,  67,  54), // красный
-                  Color.rgb(255, 152,   0), // оранжевый
-                  Color.rgb(255, 255, 255), // белый
-              };
-              private static final int[] HI_COLORS = {
-                  Color.rgb(255, 193,   7), // жёлтый
+                  Color.rgb( 76, 175,  80), // зелёный
                   Color.rgb( 33, 150, 243), // синий
                   Color.rgb(244,  67,  54), // красный
+                  Color.rgb(255, 152,   0), // оранжевый
+                  Color.rgb(233,  30,  99), // розовый
+                  Color.rgb(103,  58, 183), // фиолетовый
                   Color.rgb(  0, 188, 212), // голубой
-                  Color.rgb(156,  39, 176), // фиолетовый
+                  Color.rgb(255, 235,  59), // жёлтый
+                  Color.rgb(255, 255, 255), // белый
               };
-              private static final float[] ALPHA_VALS   = {0.35f, 0.65f, 0.90f};
-              private static final String[] ALPHA_NAMES = {"Слабая","Средняя","Яркая"};
-              private static final float[] ARROW_W      = {0.08f, 0.14f, 0.22f};
-              private static final String[] ARROW_W_N   = {"Тонкая","Средняя","Толстая"};
-              private static final float[] BORDER_W     = {0.03f, 0.06f, 0.10f};
-              private static final String[] BORDER_W_N  = {"Тонкая","Средняя","Толстая"};
+              private static final int[] HI_FROM_COLORS = {
+                  Color.rgb(255, 193,   7), // жёлтый (по умолч.)
+                  Color.rgb(255, 152,   0), // оранжевый
+                  Color.rgb(244,  67,  54), // красный
+                  Color.rgb(  0, 188, 212), // голубой
+                  Color.rgb(103,  58, 183), // фиолетовый
+                  Color.rgb(255, 255, 255), // белый
+              };
+              private static final int[] HI_TO_COLORS = {
+                  Color.rgb( 76, 175,  80), // зелёный (по умолч.)
+                  Color.rgb( 33, 150, 243), // синий
+                  Color.rgb(  0, 188, 212), // голубой
+                  Color.rgb(244,  67,  54), // красный
+                  Color.rgb(103,  58, 183), // фиолетовый
+                  Color.rgb(255, 255, 255), // белый
+              };
+              private static final float[] ALPHA_VALS   = {0.25f, 0.50f, 0.75f, 1.00f};
+              private static final String[] ALPHA_NAMES = {"25%","50%","75%","100%"};
+              private static final float[] ARROW_W_VALS = {0.07f, 0.12f, 0.17f, 0.23f};
+              private static final String[] ARROW_W_N   = {"Тонкая","Средняя","Толстая","Очень"};
+              private static final float[] BORDER_W_VALS = {0.02f, 0.05f, 0.09f, 0.14f};
+              private static final String[] BORDER_W_N   = {"Нет","Тонкая","Средняя","Толстая"};
 
-              // ================================================================== Сервис
+              // ==================================================================
 
               private int dp(float v) {
                   return Math.round(v * getResources().getDisplayMetrics().density);
@@ -1052,7 +1108,8 @@ jobs:
                               .setContentTitle("Шахматный тренер включён")
                               .setContentText("Экран обрабатывается на устройстве")
                               .setOngoing(true)
-                              .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Остановить", stopPi)
+                              .addAction(android.R.drawable.ic_menu_close_clear_cancel,
+                                  "Остановить", stopPi)
                               .build(),
                           ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
 
@@ -1087,6 +1144,7 @@ jobs:
                           reader.getSurface(), null, main);
 
                       createWindows();
+
                   } catch (Exception e) {
                       Toast.makeText(this, "Запуск: " + e.getMessage(), Toast.LENGTH_LONG).show();
                       stopSelf();
@@ -1097,7 +1155,7 @@ jobs:
               // ================================================================== Оверлеи
 
               private void createWindows() {
-                  // --- слой подсветки (не перехватывает касания) ---
+                  // Прозрачный слой подсветки
                   marks = new Marks(this);
                   marks.update(settings);
                   WindowManager.LayoutParams markP = new WindowManager.LayoutParams(
@@ -1113,12 +1171,11 @@ jobs:
                       WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
                   windows.addView(marks, markP);
 
-                  // --- плавающая панель ---
+                  // Плавающая панель
                   panel = new LinearLayout(this);
                   panel.setOrientation(LinearLayout.VERTICAL);
                   panel.setPadding(dp(8), dp(5), dp(8), dp(5));
-                  panel.setBackgroundColor(Color.argb(
-                      Math.round(settings.panelAlpha * 255), 35, 38, 42));
+                  applyPanelBg();
 
                   status = new TextView(this);
                   status.setTextColor(Color.WHITE);
@@ -1126,23 +1183,20 @@ jobs:
                   status.setText("Открой начальную позицию и нажми «Калибровка»");
                   panel.addView(status);
 
-                  // строка кнопок
                   LinearLayout btnRow = new LinearLayout(this);
-                  addButton(btnRow, "Калибровка", () -> capture(CALIBRATE), 1f);
-                  addButton(btnRow, "Подсказка",  () -> capture(HINT),      1f);
-                  addButton(btnRow, "Ответ",      () -> capture(ANSWER),     1f);
-                  addButton(btnRow, "⚙",          this::toggleSettings,     0.4f);
-                  addButton(btnRow, "×",          this::stopSelf,           0.35f);
+                  addBtn(btnRow, "Калибровка", () -> capture(CALIBRATE), 1f);
+                  addBtn(btnRow, "Подсказка",  () -> capture(HINT),      1f);
+                  addBtn(btnRow, "Ответ",      () -> capture(ANSWER),     1f);
+                  addBtn(btnRow, "⚙",          this::toggleSettings,     0.4f);
+                  addBtn(btnRow, "×",          this::stopSelf,           0.35f);
                   panel.addView(btnRow);
 
-                  // панель настроек (скрыта)
                   settingsView = buildSettingsView();
                   settingsView.setVisibility(View.GONE);
                   panel.addView(settingsView);
 
-                  // --- параметры окна ---
                   panelParams = new WindowManager.LayoutParams(
-                      Math.min(dp(380), width - dp(10)),
+                      Math.min(dp(400), width - dp(10)),
                       WindowManager.LayoutParams.WRAP_CONTENT,
                       WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -1152,7 +1206,6 @@ jobs:
                   panelParams.x = dp(6);
                   panelParams.y = Math.max(dp(60), height - dp(220));
 
-                  // перетаскивание за строку статуса
                   status.setOnTouchListener(new View.OnTouchListener() {
                       int sx, sy; float tx, ty;
                       @Override public boolean onTouch(View v, MotionEvent e) {
@@ -1171,167 +1224,168 @@ jobs:
                   windows.addView(panel, panelParams);
               }
 
-              private void addButton(LinearLayout row, String label, Runnable action, float weight) {
+              private void addBtn(LinearLayout row, String label, Runnable action, float weight) {
                   Button b = new Button(this);
                   b.setText(label); b.setTextSize(10f); b.setMinWidth(0); b.setAllCaps(false);
                   b.setOnClickListener(v -> action.run());
                   row.addView(b, new LinearLayout.LayoutParams(0, dp(44), weight));
               }
 
-              // ================================================================== Настройки UI
+              // ================================================================== Настройки
 
               private LinearLayout buildSettingsView() {
                   LinearLayout v = new LinearLayout(this);
                   v.setOrientation(LinearLayout.VERTICAL);
-                  v.setPadding(0, dp(4), 0, dp(2));
+                  v.setPadding(0, dp(6), 0, dp(4));
 
-                  // --- Стрелка ---
-                  addHeader(v, "Стрелка");
-                  addColorRow(v, "Цвет:",          ARROW_COLORS,
-                      settings.arrowColor, c -> { settings.arrowColor = c; applySettings(); });
-                  addStepRow(v, "Прозрачность:", ALPHA_NAMES, ALPHA_VALS,
-                      settings.arrowAlpha, a -> { settings.arrowAlpha = a; applySettings(); });
-                  addStepRow(v, "Толщина:",      ARROW_W_N,  ARROW_W,
-                      settings.arrowWidthFrac, w -> { settings.arrowWidthFrac = w; applySettings(); });
+                  addHeader(v, "▶ Стрелка");
+                  addColorRow(v, "Цвет:",
+                      ARROW_COLORS, settings.arrowColor,
+                      c -> { settings.arrowColor = c; applySettings(); });
+                  addStepRow(v, "Прозрачность:",
+                      ALPHA_NAMES, ALPHA_VALS, settings.arrowAlpha,
+                      a -> { settings.arrowAlpha = a; applySettings(); });
+                  addStepRow(v, "Толщина:",
+                      ARROW_W_N, ARROW_W_VALS, settings.arrowWidthFrac,
+                      w -> { settings.arrowWidthFrac = w; applySettings(); });
 
-                  // --- Подсветка ---
-                  addHeader(v, "Подсветка");
+                  addHeader(v, "▶ Подсветка клеток");
                   addToggleRow(v, "Показывать:", settings.showHighlight,
                       b -> { settings.showHighlight = b; applySettings(); });
-                  addColorRow(v, "Старт:",         HI_COLORS,
-                      settings.fromColor, c -> { settings.fromColor = c; applySettings(); });
-                  addColorRow(v, "Финиш:",         HI_COLORS,
-                      settings.toColor,   c -> { settings.toColor   = c; applySettings(); });
-                  addStepRow(v, "Прозрачность:", ALPHA_NAMES, ALPHA_VALS,
-                      settings.highlightAlpha, a -> { settings.highlightAlpha = a; applySettings(); });
-                  addStepRow(v, "Рамка:",        BORDER_W_N, BORDER_W,
-                      settings.borderWidthFrac, w -> { settings.borderWidthFrac = w; applySettings(); });
+                  addColorRow(v, "Старт:",
+                      HI_FROM_COLORS, settings.fromColor,
+                      c -> { settings.fromColor = c; applySettings(); });
+                  addColorRow(v, "Финиш:",
+                      HI_TO_COLORS, settings.toColor,
+                      c -> { settings.toColor = c; applySettings(); });
+                  addStepRow(v, "Прозрачность:",
+                      ALPHA_NAMES, ALPHA_VALS, settings.highlightAlpha,
+                      a -> { settings.highlightAlpha = a; applySettings(); });
+                  addStepRow(v, "Рамка:",
+                      BORDER_W_N, BORDER_W_VALS, settings.borderWidthFrac,
+                      w -> { settings.borderWidthFrac = w; applySettings(); });
 
-                  // --- Панель ---
-                  addHeader(v, "Панель");
-                  addStepRow(v, "Прозрачность:", ALPHA_NAMES, ALPHA_VALS,
-                      settings.panelAlpha, a -> { settings.panelAlpha = a; applySettings(); });
+                  addHeader(v, "▶ Панель");
+                  addStepRow(v, "Прозрачность:",
+                      ALPHA_NAMES, ALPHA_VALS, settings.panelAlpha,
+                      a -> { settings.panelAlpha = a; applySettings(); });
 
-                  // --- Кнопки управления ---
                   LinearLayout btns = new LinearLayout(this);
-                  addButton(btns, "Сброс",  () -> { settings.reset(); settings.save(this);
-                      panel.removeView(settingsView);
-                      settingsView = buildSettingsView();
-                      settingsView.setVisibility(View.VISIBLE);
-                      panel.addView(settingsView);
-                      applySettings(); }, 1f);
-                  addButton(btns, "Готово", this::hideSettings, 1f);
+                  addBtn(btns, "Сброс", () -> {
+                      settings.reset(); settings.save(this);
+                      rebuildSettings(); applySettings();
+                  }, 1f);
+                  addBtn(btns, "✓ Готово", this::hideSettings, 1f);
                   v.addView(btns);
                   return v;
               }
 
-              private void addHeader(LinearLayout parent, String text) {
+              private static final int COL_LABEL   = 0xFFBBBBBB;
+              private static final int COL_DARK    = 0xFF32373D;
+              private static final int COL_SEL     = 0xFF2E7D32;
+
+              private void addHeader(LinearLayout p, String text) {
                   TextView h = new TextView(this);
-                  h.setText(text); h.setTextColor(Color.rgb(180, 180, 180));
-                  h.setTextSize(11f);
-                  h.setPadding(0, dp(6), 0, dp(1));
-                  parent.addView(h);
+                  h.setText(text); h.setTextColor(0xFF90CAF9); h.setTextSize(12f);
+                  h.setPadding(0, dp(8), 0, dp(2));
+                  p.addView(h);
               }
 
               private void addColorRow(LinearLayout parent, String label,
                                        int[] colors, int current, IntConsumer setter) {
-                  LinearLayout row = new LinearLayout(this);
-                  row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                  row.setPadding(0, dp(1), 0, dp(1));
+                  LinearLayout row = makeRow();
+                  addLabel(row, label);
 
-                  TextView lbl = new TextView(this);
-                  lbl.setText(label); lbl.setTextColor(0xFFCCCCCC); lbl.setTextSize(11f);
-                  lbl.setMinWidth(dp(80));
-                  row.addView(lbl);
-
+                  // Прокрутка цветов по горизонтали
+                  LinearLayout colorLine = new LinearLayout(this);
                   for (int color : colors) {
+                      boolean sel = color == current;
+                      LinearLayout wrap = new LinearLayout(this);
+                      int sz = dp(26);
+                      LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(sz, sz);
+                      wlp.setMargins(dp(2), dp(2), dp(2), dp(2));
+                      wrap.setLayoutParams(wlp);
+                      wrap.setBackgroundColor(sel ? Color.WHITE : Color.TRANSPARENT);
+                      wrap.setPadding(sel ? dp(2) : 0, sel ? dp(2) : 0, sel ? dp(2) : 0, sel ? dp(2) : 0);
+
                       View dot = new View(this);
-                      int sz = dp(24);
-                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
-                      lp.setMargins(dp(2), dp(2), dp(2), dp(2));
-                      dot.setLayoutParams(lp);
+                      dot.setLayoutParams(new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.MATCH_PARENT));
                       dot.setBackgroundColor(color);
-                      if (color == current) {
-                          dot.setPadding(dp(2), dp(2), dp(2), dp(2));
-                          dot.setBackground(null);
-                          dot.setBackgroundColor(0xFFFFFFFF); // белая рамка выбранного
-                          // перерисуем внутри
-                          LinearLayout wrap = new LinearLayout(this);
-                          wrap.setBackgroundColor(color);
-                          LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(sz, sz);
-                          wlp.setMargins(dp(2), dp(2), dp(2), dp(2));
-                          wrap.setLayoutParams(wlp);
-                          wrap.setPadding(dp(2), dp(2), dp(2), dp(2));
-                          wrap.setBackgroundColor(Color.WHITE);
-                          View inner = new View(this);
-                          inner.setLayoutParams(new LinearLayout.LayoutParams(
-                              LinearLayout.LayoutParams.MATCH_PARENT,
-                              LinearLayout.LayoutParams.MATCH_PARENT));
-                          inner.setBackgroundColor(color);
-                          wrap.addView(inner);
-                          wrap.setOnClickListener(vv -> { setter.accept(color); settings.save(this); });
-                          row.addView(wrap);
-                          continue;
-                      }
-                      dot.setOnClickListener(vv -> { setter.accept(color); settings.save(this);
-                          rebuildSettings(); });
-                      row.addView(dot);
+                      wrap.addView(dot);
+
+                      final int fc = color;
+                      wrap.setOnClickListener(vv -> {
+                          setter.accept(fc); settings.save(this); rebuildSettings();
+                      });
+                      colorLine.addView(wrap);
                   }
+                  ScrollView hsv = new ScrollView(this);
+                  hsv.addView(colorLine);
+                  // Horizontal scroll workaround: rotate + translate
+                  HorizontalScrollView hsv2 = new HorizontalScrollView(this);
+                  hsv2.addView(colorLine);
+                  hsv2.setHorizontalScrollBarEnabled(false);
+                  row.addView(hsv2);
                   parent.addView(row);
               }
 
               private void addStepRow(LinearLayout parent, String label,
                                       String[] names, float[] vals,
                                       float current, Consumer<Float> setter) {
-                  LinearLayout row = new LinearLayout(this);
-                  row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                  row.setPadding(0, dp(1), 0, dp(1));
-
-                  TextView lbl = new TextView(this);
-                  lbl.setText(label); lbl.setTextColor(0xFFCCCCCC); lbl.setTextSize(11f);
-                  lbl.setMinWidth(dp(80));
-                  row.addView(lbl);
-
+                  LinearLayout row = makeRow();
+                  addLabel(row, label);
                   for (int i = 0; i < vals.length; i++) {
                       final float val = vals[i];
-                      Button b = new Button(this);
-                      b.setText(names[i]); b.setTextSize(10f); b.setMinWidth(0); b.setAllCaps(false);
-                      boolean selected = Math.abs(val - current) < 0.001f;
-                      b.setBackgroundColor(selected ? Color.rgb(70, 130, 70) : Color.rgb(50, 55, 60));
-                      b.setTextColor(Color.WHITE);
-                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-                      lp.setMargins(dp(1), 0, dp(1), 0);
-                      b.setLayoutParams(lp);
-                      b.setOnClickListener(vv -> { setter.accept(val); settings.save(this); rebuildSettings(); });
-                      row.addView(b);
+                      boolean sel = Math.abs(val - current) < 0.001f;
+                      Button b = makeStepBtn(names[i], sel);
+                      b.setOnClickListener(vv -> {
+                          setter.accept(val); settings.save(this); rebuildSettings();
+                      });
+                      row.addView(b, new LinearLayout.LayoutParams(0, dp(36), 1f));
                   }
                   parent.addView(row);
               }
 
               private void addToggleRow(LinearLayout parent, String label,
                                         boolean current, Consumer<Boolean> setter) {
-                  LinearLayout row = new LinearLayout(this);
-                  row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                  row.setPadding(0, dp(1), 0, dp(1));
-
-                  TextView lbl = new TextView(this);
-                  lbl.setText(label); lbl.setTextColor(0xFFCCCCCC); lbl.setTextSize(11f);
-                  lbl.setMinWidth(dp(80));
-                  row.addView(lbl);
-
-                  for (boolean b : new boolean[]{true, false}) {
-                      Button btn = new Button(this);
-                      btn.setText(b ? "Вкл" : "Выкл"); btn.setTextSize(10f);
-                      btn.setMinWidth(0); btn.setAllCaps(false);
-                      btn.setBackgroundColor(b == current ? Color.rgb(70, 130, 70) : Color.rgb(50, 55, 60));
-                      btn.setTextColor(Color.WHITE);
-                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-                      lp.setMargins(dp(1), 0, dp(1), 0);
-                      btn.setLayoutParams(lp);
-                      btn.setOnClickListener(vv -> { setter.accept(b); settings.save(this); rebuildSettings(); });
-                      row.addView(btn);
+                  LinearLayout row = makeRow();
+                  addLabel(row, label);
+                  for (boolean val : new boolean[]{true, false}) {
+                      boolean sel = val == current;
+                      Button b = makeStepBtn(val ? "Вкл" : "Выкл", sel);
+                      b.setOnClickListener(vv -> {
+                          setter.accept(val); settings.save(this); rebuildSettings();
+                      });
+                      row.addView(b, new LinearLayout.LayoutParams(0, dp(36), 1f));
                   }
                   parent.addView(row);
+              }
+
+              private LinearLayout makeRow() {
+                  LinearLayout r = new LinearLayout(this);
+                  r.setGravity(Gravity.CENTER_VERTICAL);
+                  r.setPadding(0, dp(1), 0, dp(1));
+                  return r;
+              }
+
+              private void addLabel(LinearLayout row, String text) {
+                  TextView lbl = new TextView(this);
+                  lbl.setText(text); lbl.setTextColor(COL_LABEL); lbl.setTextSize(11f);
+                  lbl.setMinWidth(dp(76));
+                  row.addView(lbl);
+              }
+
+              private Button makeStepBtn(String text, boolean selected) {
+                  Button b = new Button(this);
+                  b.setText(text); b.setTextSize(10f); b.setMinWidth(0); b.setAllCaps(false);
+                  b.setTextColor(Color.WHITE);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+                  lp.setMargins(dp(1), 0, dp(1), 0);
+                  b.setLayoutParams(lp);
+                  b.setBackgroundColor(selected ? COL_SEL : COL_DARK);
+                  return b;
               }
 
               private void toggleSettings() {
@@ -1353,8 +1407,14 @@ jobs:
 
               private void applySettings() {
                   marks.update(settings);
-                  panel.setBackgroundColor(Color.argb(
-                      Math.round(settings.panelAlpha * 255), 35, 38, 42));
+                  applyPanelBg();
+              }
+
+              private void applyPanelBg() {
+                  if (panel != null) {
+                      panel.setBackgroundColor(Color.argb(
+                          Math.round(settings.panelAlpha * 255), 35, 38, 42));
+                  }
               }
 
               // ================================================================== Съёмка
@@ -1374,18 +1434,20 @@ jobs:
 
               @SuppressWarnings("deprecation")
               private Bitmap snapshot() throws IOException {
-                  if (latest == null) throw new IOException("Нет изображения. Проверь разрешение захвата.");
+                  if (latest == null) {
+                      throw new IOException("Нет изображения. Проверь разрешение захвата.");
+                  }
                   Image.Plane plane = latest.getPlanes()[0];
-                  if (plane.getPixelStride() != 4) throw new IOException("Неподдерживаемый формат экрана");
-
+                  if (plane.getPixelStride() != 4) {
+                      throw new IOException("Неподдерживаемый формат экрана");
+                  }
                   int paddedW = plane.getRowStride() / 4;
-                  int need = paddedW * height * 4;
+                  int need    = paddedW * height * 4;
                   ByteBuffer src = plane.getBuffer();
                   src.rewind();
                   ByteBuffer buf = src;
                   if (src.remaining() < need) {
-                      buf = ByteBuffer.allocate(need);
-                      buf.put(src); buf.rewind();
+                      buf = ByteBuffer.allocate(need); buf.put(src); buf.rewind();
                   }
                   Bitmap full = Bitmap.createBitmap(paddedW, height, Bitmap.Config.ARGB_8888);
                   full.copyPixelsFromBuffer(buf);
@@ -1395,10 +1457,16 @@ jobs:
                   return crop;
               }
 
+              /** retryLeft: сколько раз ещё можно автоматически повторить после анимации */
               private void capture(int mode) {
+                  captureWithRetry(mode, 1);
+              }
+
+              private void captureWithRetry(int mode, int retryLeft) {
                   if (!busy.compareAndSet(false, true)) return;
                   panel.setVisibility(View.INVISIBLE);
-                  marks.clear(); marks.setVisibility(View.INVISIBLE);
+                  marks.clear();
+                  marks.setVisibility(View.INVISIBLE);
 
                   work.postDelayed(() -> {
                       Bitmap img = null;
@@ -1407,21 +1475,35 @@ jobs:
                           main.post(() -> { if (!stopped) panel.setVisibility(View.VISIBLE); });
                           say("Анализирую…");
                           process(img, mode);
+                      } catch (IOException e) {
+                          String msg = e.getMessage() != null ? e.getMessage() : "ошибка";
+                          // Автоповтор один раз при ошибке анимации
+                          if (retryLeft > 0 && (msg.contains("анимации") || msg.contains("Дождись"))) {
+                              say("Жду анимации, повторяю...");
+                              busy.set(false);
+                              main.post(() -> { if (!stopped) panel.setVisibility(View.VISIBLE); });
+                              work.postDelayed(() -> captureWithRetry(mode, retryLeft - 1), 1500);
+                              return;
+                          }
+                          say("Не удалось: " + msg);
                       } catch (Exception e) {
                           String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
                           if (msg.startsWith("Движок")) resetEngine();
                           say("Не удалось: " + msg);
                       } finally {
                           if (img != null) img.recycle();
-                          busy.set(false);
-                          main.post(() -> {
-                              if (!stopped) {
-                                  panel.setVisibility(View.VISIBLE);
-                                  marks.setVisibility(View.VISIBLE);
-                              }
-                          });
+                          // busy.set(false) может уже быть сделан выше при retry
+                          if (busy.get()) {
+                              busy.set(false);
+                              main.post(() -> {
+                                  if (!stopped) {
+                                      panel.setVisibility(View.VISIBLE);
+                                      marks.setVisibility(View.VISIBLE);
+                                  }
+                              });
+                          }
                       }
-                  }, 350);
+                  }, 400);
               }
 
               private void resetEngine() {
@@ -1433,22 +1515,25 @@ jobs:
 
               private void process(Bitmap image, int mode) throws Exception {
                   if (engine == null) {
-                      engine = new Engine(getApplicationInfo().nativeLibraryDir + "/libstockfish.so");
+                      engine = new Engine(
+                          getApplicationInfo().nativeLibraryDir + "/libstockfish.so");
                   }
 
                   if (mode == CALIBRATE) {
                       vision = new Vision(image, START);
                       history.clear(); board = START.toCharArray(); hint = null;
                       engine.newGame();
-                      String msg = String.format(Locale.US,
-                          "Калибровка готова. Доска найдена: %dx%d, клетка %.0f px.\n"
+                      say(String.format(Locale.US,
+                          "Калибровка готова. Доска: x=%d y=%d клетка=%.0fpx.\n"
                           + "Думай сам — если застрял, жми «Подсказка».",
-                          vision.boardLeft, vision.boardTop, vision.cell);
-                      say(msg);
+                          vision.boardLeft, vision.boardTop, vision.cell));
                       return;
                   }
 
-                  if (vision == null) throw new IOException("Сначала нужна калибровка.");
+                  if (vision == null) {
+                      throw new IOException(
+                          "Сначала нажми «Калибровка» на начальной позиции.");
+                  }
 
                   char[] boardBefore = board.clone();
                   List<String> before = new ArrayList<>(history);
@@ -1474,7 +1559,7 @@ jobs:
                   if (mode == HINT) {
                       showMarks(from, -1);
                       say(feedback + "Подсказка: фигура на " + move.substring(0, 2)
-                          + " (" + name(board[from]) + "). Куда её поставить?\n«Ответ» покажет ход.");
+                          + " (" + name(board[from]) + ").\nКуда её поставить? «Ответ» покажет ход.");
                   } else {
                       showMarks(from, square(move, 2));
                       say(feedback + "Лучший ход: " + moveText(move, board)
@@ -1500,7 +1585,7 @@ jobs:
                   String label = loss <= 30  ? "✔ Хороший ход"
                                : loss <= 100 ? "Неточность"
                                : loss <= 280 ? "Ошибка" : "Грубая ошибка";
-                  String text = "Прошлый ход " + played.substring(0, 2) + "→"
+                  String text = "Прошлый: " + played.substring(0, 2) + "→"
                       + played.substring(2, 4) + ": " + label;
                   if (loss > 30 && loss < 2000) {
                       text += String.format(Locale.US, " (−%.1f)", loss / 100.0);
@@ -1528,11 +1613,12 @@ jobs:
                           }
                       }
                   }
-                  throw new IOException("Позиция не совпала с допустимыми ходами. "
+                  throw new IOException(
+                      "Позиция не совпала с допустимыми ходами. "
                       + "Дождись конца анимации и повтори.");
               }
 
-              // ================================================================== Шахматные утилиты
+              // ================================================================== Шахм. утилиты
 
               private static int square(String m, int o) {
                   return (8 - (m.charAt(o + 1) - '0')) * 8 + m.charAt(o) - 'a';
@@ -1551,8 +1637,10 @@ jobs:
                       int rt = to > fr ? to - 1 : to + 1;
                       r[rt] = r[rf]; r[rf] = '.';
                   }
-                  if (m.length() == 5) r[to] = Character.isUpperCase(p)
-                      ? Character.toUpperCase(m.charAt(4)) : m.charAt(4);
+                  if (m.length() == 5) {
+                      r[to] = Character.isUpperCase(p)
+                          ? Character.toUpperCase(m.charAt(4)) : m.charAt(4);
+                  }
                   return r;
               }
 
@@ -1560,18 +1648,19 @@ jobs:
                   switch (Character.toLowerCase(p)) {
                       case 'p': return "Пешка"; case 'n': return "Конь";
                       case 'b': return "Слон";  case 'r': return "Ладья";
-                      case 'q': return "Ферзь"; default: return "Король";
+                      case 'q': return "Ферзь"; default:  return "Король";
                   }
               }
               private static String acc(char p) {
                   switch (Character.toLowerCase(p)) {
                       case 'p': return "пешку"; case 'n': return "коня";
                       case 'b': return "слона"; case 'r': return "ладью";
-                      case 'q': return "ферзя"; default: return "короля";
+                      case 'q': return "ферзя"; default:  return "короля";
                   }
               }
               private static String moveText(String m, char[] b) {
-                  return name(b[square(m, 0)]) + " " + m.substring(0, 2) + " → " + m.substring(2, 4);
+                  return name(b[square(m, 0)]) + " " + m.substring(0, 2)
+                      + " → " + m.substring(2, 4);
               }
               private static String notes(String m, char[] b) {
                   char p = Character.toLowerCase(b[square(m, 0)]);
@@ -1588,13 +1677,13 @@ jobs:
                       int n = 30000 - Math.abs(cp);
                       return cp > 0 ? "у тебя мат в " + n : "сопернику виден мат в " + n;
                   }
-                  String t = cp > 300 ? "большое преимущество"
-                           : cp > 100 ? "преимущество"
-                           : cp > 30  ? "небольшое преимущество"
+                  String t = cp > 300  ? "большое преимущество"
+                           : cp > 100  ? "преимущество"
+                           : cp > 30   ? "небольшое преимущество"
                            : cp >= -30 ? "равная позиция"
                            : cp >= -100 ? "у соперника небольшое преимущество"
                            : cp >= -300 ? "у соперника преимущество"
-                           : "у соперника большое преимущество";
+                           :              "у соперника большое преимущество";
                   return t + String.format(Locale.US, " (%+.1f)", cp / 100.0);
               }
 
@@ -1611,8 +1700,10 @@ jobs:
                   });
                   if (thread != null) thread.quitSafely();
                   if (windows != null) {
-                      try { if (panel != null) windows.removeView(panel); } catch (Exception ignored) {}
-                      try { if (marks != null) windows.removeView(marks); } catch (Exception ignored) {}
+                      try { if (panel != null) windows.removeView(panel); }
+                      catch (Exception ignored) {}
+                      try { if (marks != null) windows.removeView(marks); }
+                      catch (Exception ignored) {}
                   }
                   super.onDestroy();
               }
@@ -1627,19 +1718,13 @@ jobs:
             https://github.com/official-stockfish/Stockfish.git \
             stockfish-src
 
-          mkdir -p app/src/main/jniLibs/arm64-v8a
-          mkdir -p app/src/main/assets
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets
 
           CXX="$ANDROID_HOME/ndk/28.0.13004108/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang++"
-
-          "$CXX" \
-            -O3 -std=c++11 -DNDEBUG \
-            -DIS_64BIT -DUSE_PTHREADS \
+          "$CXX" -O3 -std=c++11 -DNDEBUG -DIS_64BIT -DUSE_PTHREADS \
             -pthread -fPIE -pie -static-libstdc++ \
-            -Wl,-z,max-page-size=16384 \
-            -Wl,-z,common-page-size=16384 \
-            stockfish-src/src/*.cpp \
-            stockfish-src/src/syzygy/tbprobe.cpp \
+            -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384 \
+            stockfish-src/src/*.cpp stockfish-src/src/syzygy/tbprobe.cpp \
             -o app/src/main/jniLibs/arm64-v8a/libstockfish.so
 
           cp stockfish-src/Copying.txt LICENSE
@@ -1650,13 +1735,9 @@ jobs:
 
       - name: Package corresponding source
         run: |
-          tar \
-            --exclude='stockfish-src/.git' \
-            --exclude='app/build' \
-            --exclude='app/src/main/jniLibs' \
-            -czf chess-coach-source.tar.gz \
-            .github app build.gradle settings.gradle \
-            gradle.properties stockfish-src LICENSE
+          tar --exclude='stockfish-src/.git' --exclude='app/build' \
+            --exclude='app/src/main/jniLibs' -czf chess-coach-source.tar.gz \
+            .github app build.gradle settings.gradle gradle.properties stockfish-src LICENSE
 
       - name: Upload APK and source
         uses: actions/upload-artifact@v4
