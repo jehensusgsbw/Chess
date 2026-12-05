@@ -1015,7 +1015,7 @@ jobs:
 
               void clear() { from = -1; to = -1; invalidate(); }
 
-              private void square(Canvas canvas, int index, int colorKey, int defaultColor) {
+              private void square(Canvas canvas, int index, String colorKey, int defaultColor) {
                   int color = prefs.getInt(colorKey, defaultColor);
                   float left = (index % 8) * cell, y = top + (index / 8) * cell;
                   fill.setColor(Color.argb(110, Color.red(color), Color.green(color), Color.blue(color)));
