@@ -1453,44 +1453,61 @@ jobs:
                   return crop;
               }
 
-              /** retryLeft: сколько раз ещё можно автоматически повторить после анимации */
               private void capture(int mode) {
                   captureWithRetry(mode, 1);
               }
 
+              /**
+               * Захват + анализ. Может вызываться как с главного потока (первый раз),
+               * так и с рабочего (автоповтор) — поэтому ВСЕ UI-операции через main.post().
+               */
               private void captureWithRetry(int mode, int retryLeft) {
                   if (!busy.compareAndSet(false, true)) return;
-                  panel.setVisibility(View.INVISIBLE);
-                  marks.clear();
-                  marks.setVisibility(View.INVISIBLE);
+
+                  // UI только на главном потоке — независимо от того, откуда мы вызваны
+                  main.post(() -> {
+                      if (stopped) { busy.set(false); return; }
+                      panel.setVisibility(View.INVISIBLE);
+                      marks.clear();
+                      marks.setVisibility(View.INVISIBLE);
+                  });
 
                   work.postDelayed(() -> {
+                      if (stopped) { busy.set(false); return; }
                       Bitmap img = null;
                       try {
                           img = snapshot();
+                          // Показываем панель сразу после снимка, чтобы она не мешала дольше нужного
                           main.post(() -> { if (!stopped) panel.setVisibility(View.VISIBLE); });
                           say("Анализирую…");
                           process(img, mode);
+
                       } catch (IOException e) {
-                          String msg = e.getMessage() != null ? e.getMessage() : "ошибка";
-                          // Автоповтор один раз при ошибке анимации
+                          String msg = e.getMessage() != null ? e.getMessage() : "IO";
                           if (retryLeft > 0 && (msg.contains("анимации") || msg.contains("Дождись"))) {
                               say("Жду анимации, повторяю...");
                               busy.set(false);
                               main.post(() -> { if (!stopped) panel.setVisibility(View.VISIBLE); });
                               work.postDelayed(() -> captureWithRetry(mode, retryLeft - 1), 1500);
-                              return;
+                              return; // finally всё равно выполнится (img.recycle), busy уже false
                           }
                           say("Не удалось: " + msg);
+
                       } catch (Exception e) {
-                          String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                          if (msg.startsWith("Движок")) resetEngine();
-                          say("Не удалось: " + msg);
+                          String msg = e.getMessage() != null ? e.getMessage()
+                                     : e.getClass().getSimpleName();
+                          if (msg.contains("Движок")) resetEngine();
+                          say("Ошибка: " + msg);
+
+                      } catch (Throwable t) {
+                          // Страховка от любого непойманного краша — чтобы оверлей не исчезал
+                          say("Критическая ошибка: " + t.getClass().getSimpleName()
+                              + (t.getMessage() != null ? " – " + t.getMessage() : ""));
+
                       } finally {
                           if (img != null) img.recycle();
-                          // busy.set(false) может уже быть сделан выше при retry
-                          if (busy.get()) {
-                              busy.set(false);
+                          // busy может уже быть сброшен в пути retry — проверяем
+                          if (busy.getAndSet(false)) {
                               main.post(() -> {
                                   if (!stopped) {
                                       panel.setVisibility(View.VISIBLE);
@@ -1499,7 +1516,7 @@ jobs:
                               });
                           }
                       }
-                  }, 400);
+                  }, 450);
               }
 
               private void resetEngine() {
