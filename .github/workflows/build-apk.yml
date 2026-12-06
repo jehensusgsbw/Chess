@@ -497,365 +497,330 @@ jobs:
           /**
            * Распознавание шахматной доски по скриншоту.
            *
-           * Автоматически находит доску любого размера и положения,
-           * определяет ориентацию (белые снизу / чёрные снизу) и
-           * всегда возвращает позицию в координатах движка (a8=0, h1=63).
+           * Поддерживает любую ориентацию (белые или чёрные снизу), любой размер
+           * и положение доски. Возвращает позицию в координатах движка (a8=0, h1=63).
+           *
+           * Признаковый вектор — непрерывная карта отличия от фона (colorDist/60),
+           * а не бинарная маска. Это позволяет находить белые фигуры на светлых
+           * клетках, где контраст минимален.
            */
           class Vision {
-              private static final int N            = 32;
-              private static final int MIN_CONTRAST = 55;
-              private static final int FG_THRESHOLD = 16;
-              private static final float MATCH_ABS   = 0.18f;
-              private static final float MATCH_RATIO = 0.94f;
+              private static final int N = 32;              // размер сетки признаков
+              private static final int MIN_CONTRAST = 55;   // мин. контраст соседних клеток доски
 
-              // Начальная позиция: нормальная (белые снизу) — индексы = движковые координаты
+              // --- Пороги для непрерывного признака (colorDist / 60, диапазон 0..1) ---
+              private static final float EMPTY_ENERGY    = 0.025f; // ниже → пустая клетка
+              private static final float TEMPLATE_ENERGY = 0.040f; // ниже → шаблон ненадёжен
+              private static final float MATCH_ABS       = 0.13f;  // макс. MAD для совпадения
+              private static final float MATCH_RATIO     = 0.93f;  // лучший / второй
+              private static final float ENERGY_RATIO    = 0.30f;  // мин. отношение энергий
+
+              // --- Начальные позиции ---
+              // Нормальная (белые снизу): visual[i] == engine[i]
               static final String START =
                   "rnbqkbnr" + "pppppppp" +
                   "........" + "........" + "........" + "........" +
                   "PPPPPPPP" + "RNBQKBNR";
 
-              // Перевёрнутая (чёрные снизу): visual[i] ↔ engine[63-i]
-              // Визуально слева-направо, сверху-вниз: h1,g1,...,a1 / h2,...,a2 / ... / h8,...,a8
+              // Перевёрнутая (чёрные снизу): visual[i] == engine[63-i]
+              // Верх: h1=R g1=N f1=B e1=K d1=Q c1=B b1=N a1=R
+              // Низ:  h8=r g8=n f8=b e8=k d8=q c8=b b8=n a8=r
               static final String START_FLIPPED =
                   "RNBKQBNR" + "PPPPPPPP" +
                   "........" + "........" + "........" + "........" +
                   "pppppppp" + "rnbkqbnr";
 
-              // Геометрия доски
+              // --- Геометрия доски ---
               int   boardLeft;
               int   boardTop;
               float cell;
-
-              /** true = чёрные снизу, белые сверху */
-              boolean flipped;
+              boolean flipped;        // true = чёрные снизу
 
               private final int screenW, screenH;
               private final LinkedHashMap<Character, float[]> templates = new LinkedHashMap<>();
+              private final float[] templateEnergy = new float[128]; // энергия шаблона по char-коду
 
-              // ======================= Конструктор ==========================
+              // ====================== Конструктор ============================
 
               Vision(Bitmap image) throws IOException {
                   screenW = image.getWidth();
                   screenH = image.getHeight();
-
                   int[] px = loadPixels(image);
-                  findBoard(px, screenW, screenH);
 
-                  // Определяем ориентацию по яркости верхней и нижней строк
-                  // (белые фигуры значительно светлее чёрных)
+                  findBoard(px);
                   flipped = detectFlip(px);
 
-                  // Строим шаблоны по начальной позиции (той, что совпадает с ориентацией)
-                  String startPos = flipped ? START_FLIPPED : START;
+                  buildTemplates(px, flipped ? START_FLIPPED : START);
+
+                  // Если слишком мало шаблонов — пробуем противоположную ориентацию
+                  if (templates.size() < 6) {
+                      flipped = !flipped;
+                      buildTemplates(px, flipped ? START_FLIPPED : START);
+                  }
+
+                  if (templates.size() < 6) {
+                      throw new IOException(
+                          "Нужна начальная позиция: распознано только " +
+                          templates.size() + " типов фигур из 12. " +
+                          "Убедись что на доске все фигуры.");
+                  }
+                  // Оба короля обязаны быть в шаблонах
+                  if (!templates.containsKey('K') || !templates.containsKey('k')) {
+                      throw new IOException(
+                          "Не удалось создать шаблон для королей. " +
+                          "Убедись что доска в начальной позиции и оба короля видны.");
+                  }
+              }
+
+              private void buildTemplates(int[] px, String startPos) {
+                  templates.clear();
                   Map<Character, List<float[]>> collected = new LinkedHashMap<>();
                   for (int i = 0; i < 64; i++) {
                       char piece = startPos.charAt(i);
                       if (piece == '.') continue;
                       float[] feat = feature(px, i);
-                      if (energy(feat) > 0.025f) {
+                      if (energy(feat) > TEMPLATE_ENERGY) {
                           collected.computeIfAbsent(piece, k -> new ArrayList<>()).add(feat);
                       }
                   }
-
-                  if (collected.size() < 6) {
-                      // Пробуем противоположную ориентацию (на случай ошибки определения)
-                      flipped = !flipped;
-                      startPos = flipped ? START_FLIPPED : START;
-                      collected.clear();
-                      for (int i = 0; i < 64; i++) {
-                          char piece = startPos.charAt(i);
-                          if (piece == '.') continue;
-                          float[] feat = feature(px, i);
-                          if (energy(feat) > 0.025f) {
-                              collected.computeIfAbsent(piece, k -> new ArrayList<>()).add(feat);
-                          }
-                      }
-                      if (collected.size() < 6) {
-                          throw new IOException(
-                              "Нужна начальная позиция: мало фигур распознано (" +
-                              collected.size() + "/12). Убедись что доска полностью видна.");
-                      }
-                  }
-
-                  // Усредняем все экземпляры каждой фигуры → устойчивый шаблон
                   for (Map.Entry<Character, List<float[]>> e : collected.entrySet()) {
-                      templates.put(e.getKey(), average(e.getValue()));
+                      float[] avg = average(e.getValue());
+                      templates.put(e.getKey(), avg);
+                      templateEnergy[e.getKey()] = energy(avg);
                   }
               }
 
-              // ======================= Определение ориентации ================
+              // ====================== Определение ориентации =================
 
-              /**
-               * Сравнивает среднюю яркость верхней и нижней строк доски.
-               * Белые фигуры (яркие) → та строка, где они стоят, светлее.
-               * @return true если белые СВЕРХУ (доска перевёрнута — играем за чёрных).
-               */
+              /** Яркость верхней строки > нижней → белые сверху → флип. */
               private boolean detectFlip(int[] px) {
                   int topLum = 0, botLum = 0;
                   int half = (int)(cell * 0.5f);
-                  int q    = (int)(cell * 0.25f); // ещё одна точка для устойчивости
-
+                  int q    = (int)(cell * 0.25f);
                   for (int col = 0; col < 8; col++) {
                       int x  = boardLeft + col * (int)cell + half;
-                      int yt = boardTop  + half;
-                      int yb = boardTop  + 7 * (int)cell + half;
+                      int yt = boardTop + half;
+                      int yb = boardTop + 7 * (int)cell + half;
                       topLum += luminance(safePixel(px, x, yt))
                               + luminance(safePixel(px, x, yt + q));
                       botLum += luminance(safePixel(px, x, yb))
                               + luminance(safePixel(px, x, yb - q));
                   }
-                  // Если верхняя строка СВЕТЛЕЕ → там белые → доска перевёрнута
                   return topLum > botLum;
               }
 
-              // ======================= Поиск доски ==========================
+              // ====================== Поиск доски ===========================
 
-              private void findBoard(int[] px, int W, int H) throws IOException {
+              private void findBoard(int[] px) throws IOException {
+                  int W = screenW, H = screenH;
                   int minCell = Math.max(24, W / 25);
                   int maxCell = W / 7;
                   double bestScore = Double.NEGATIVE_INFINITY;
-
                   int stepC = Math.max(1, (maxCell - minCell) / 24);
+
                   for (int c = minCell; c <= maxCell; c += stepC) {
                       int boardW = c * 8;
                       if (boardW > W || boardW > H) continue;
-                      int maxL  = W - boardW;
-                      int stepL = Math.max(1, maxL / 18 + 1);
+                      int maxL = W - boardW, stepL = Math.max(1, maxL / 18 + 1);
                       for (int L = 0; L <= maxL; L += stepL) {
-                          int maxT  = H - boardW;
-                          int stepT = Math.max(2, maxT / 80 + 1);
+                          int maxT = H - boardW, stepT = Math.max(2, maxT / 80 + 1);
                           for (int T = 0; T <= maxT; T += stepT) {
                               double score = scoreBoard(px, W, H, L, T, c);
                               if (score > bestScore) {
-                                  bestScore = score;
-                                  boardLeft = L; boardTop = T; cell = c;
+                                  bestScore = score; boardLeft = L; boardTop = T; cell = c;
                               }
                           }
                       }
                   }
-
                   if (bestScore <= 0) {
                       throw new IOException(
-                          "Не найдена доска. Убедись: белые (или чёрные) снизу, " +
-                          "доска занимает значительную часть экрана.");
+                          "Не найдена доска. Убедись: доска занимает большую часть экрана, " +
+                          "нет посторонних окон поверх неё.");
                   }
-                  refine(px, W, H, bestScore);
-              }
-
-              private static double scoreBoard(int[] px, int W, int H,
-                                               int L, int T, int c) {
-                  if (L + c * 8 - 1 >= W || T + c * 8 - 1 >= H || L < 0 || T < 0)
-                      return Double.NEGATIVE_INFINITY;
-                  int half = c / 2;
-                  int col0 = px[(T + half) * W + (L + half)];
-                  int col1 = px[(T + half) * W + (L + c + half)];
-                  if (colorDist(col0, col1) < MIN_CONTRAST) return Double.NEGATIVE_INFINITY;
-
-                  double error = 0;
-                  for (int r = 0; r < 8; r++) {
-                      for (int col = 0; col < 8; col++) {
-                          int expected = (r + col) % 2 == 0 ? col0 : col1;
-                          error += colorDist(px[(T + r * c + half) * W + (L + col * c + half)], expected);
-                      }
-                  }
-                  if (error > 64 * 48) return Double.NEGATIVE_INFINITY;
-
-                  int edge = Math.max(1, c / 14);
-                  double edgeScore = 0;
-                  for (int r = 1; r < 8; r++) {
-                      int ya = T + r * c - edge, yb = T + r * c + edge;
-                      if (ya < 0 || yb >= H) continue;
-                      for (int col = 0; col < 8; col++) {
-                          int xm = L + col * c + half;
-                          edgeScore += colorDist(px[ya * W + xm], px[yb * W + xm]);
-                      }
-                  }
-                  for (int col = 1; col < 8; col++) {
-                      int xa = L + col * c - edge, xb = L + col * c + edge;
-                      if (xa < 0 || xb >= W) continue;
-                      for (int r = 0; r < 8; r++) {
-                          int ym = T + r * c + half;
-                          edgeScore += colorDist(px[ym * W + xa], px[ym * W + xb]);
-                      }
-                  }
-                  return edgeScore - 2.5 * error;
-              }
-
-              private void refine(int[] px, int W, int H, double bestScore) {
-                  int range = (int)(cell / 3) + 3;
-                  int c = (int) cell;
+                  // Уточнение с шагом 1px
+                  int range = (int)(cell / 3) + 3, c = (int)cell;
                   for (int dl = -range; dl <= range; dl++) {
                       for (int dt = -range; dt <= range; dt++) {
-                          int L = boardLeft + dl, T = boardTop + dt;
-                          double score = scoreBoard(px, W, H, L, T, c);
-                          if (score > bestScore) {
-                              bestScore = score; boardLeft = L; boardTop = T;
-                          }
+                          double s = scoreBoard(px, W, H, boardLeft+dl, boardTop+dt, c);
+                          if (s > bestScore) { bestScore = s; boardLeft += dl; boardTop += dt; }
                       }
                   }
               }
 
-              // ======================= Признаки =============================
+              private static double scoreBoard(int[] px, int W, int H, int L, int T, int c) {
+                  if (L < 0 || T < 0 || L + c*8 > W || T + c*8 > H) return Double.NEGATIVE_INFINITY;
+                  int half = c / 2;
+                  int col0 = px[(T+half)*W + (L+half)];
+                  int col1 = px[(T+half)*W + (L+c+half)];
+                  if (colorDist(col0, col1) < MIN_CONTRAST) return Double.NEGATIVE_INFINITY;
+                  double error = 0;
+                  for (int r = 0; r < 8; r++) for (int cl = 0; cl < 8; cl++) {
+                      error += colorDist(px[(T+r*c+half)*W + (L+cl*c+half)], (r+cl)%2==0?col0:col1);
+                  }
+                  if (error > 64*48) return Double.NEGATIVE_INFINITY;
+                  int edge = Math.max(1, c/14);
+                  double edgeScore = 0;
+                  for (int r = 1; r < 8; r++) {
+                      int ya = T+r*c-edge, yb = T+r*c+edge;
+                      if (ya < 0 || yb >= H) continue;
+                      for (int cl = 0; cl < 8; cl++) edgeScore += colorDist(px[ya*W+L+cl*c+half], px[yb*W+L+cl*c+half]);
+                  }
+                  for (int cl = 1; cl < 8; cl++) {
+                      int xa = L+cl*c-edge, xb = L+cl*c+edge;
+                      if (xa < 0 || xb >= W) continue;
+                      for (int r = 0; r < 8; r++) edgeScore += colorDist(px[(T+r*c+half)*W+xa], px[(T+r*c+half)*W+xb]);
+                  }
+                  return edgeScore - 2.5*error;
+              }
 
+              // ====================== Признаки ==============================
+
+              /**
+               * Непрерывная карта отличия от фона: colorDist(pixel, background) / 60.
+               * Диапазон [0, 1]. Работает даже при малом контрасте (белые на светлых клетках).
+               */
               private float[] feature(int[] px, int visualSquare) {
                   int row = visualSquare / 8, col = visualSquare % 8;
                   int bg  = background(px, row, col);
                   float[] result = new float[N * N];
                   for (int y = 0; y < N; y++) {
                       for (int x = 0; x < N; x++) {
-                          double fx = boardLeft + (col + 0.09 + 0.74 * (x + 0.5) / N) * cell;
-                          double fy = boardTop  + (row + 0.07 + 0.86 * (y + 0.5) / N) * cell;
-                          // Среднее 3×3 → меньше пиксельного шума
+                          double fx = boardLeft + (col + 0.09 + 0.74*(x+0.5)/N) * cell;
+                          double fy = boardTop  + (row + 0.07 + 0.86*(y+0.5)/N) * cell;
+                          // Среднее 3×3 → шумоустойчивость
                           int r = 0, g = 0, b = 0;
-                          for (int dy = -1; dy <= 1; dy++) {
-                              for (int dx = -1; dx <= 1; dx++) {
-                                  int color = safePixel(px, (int)fx + dx, (int)fy + dy);
-                                  r += Color.red(color); g += Color.green(color); b += Color.blue(color);
-                              }
+                          for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+                              int color = safePixel(px, (int)fx+dx, (int)fy+dy);
+                              r += Color.red(color); g += Color.green(color); b += Color.blue(color);
                           }
-                          int avg = Color.rgb(r / 9, g / 9, b / 9);
-                          if (colorDist(avg, bg) > FG_THRESHOLD) {
-                              float lum = (Color.red(avg) + Color.green(avg) + Color.blue(avg)) / 765f;
-                              result[y * N + x] = 0.28f + 0.72f * lum;
-                          }
+                          int avg = Color.rgb(r/9, g/9, b/9);
+                          float diff = colorDist(avg, bg) / 60f;
+                          result[y*N+x] = diff > 1f ? 1f : diff;   // непрерывное, клипированное
                       }
                   }
                   return result;
               }
 
+              /** Оценка фонового цвета клетки по 4 углам (без крайних выбросов). */
               private int background(int[] px, int row, int col) {
-                  int x0 = boardLeft + (int)(col * cell);
-                  int y0 = boardTop  + (int)(row * cell);
-                  int x1 = boardLeft + (int)((col + 1) * cell) - 1;
-                  int y1 = boardTop  + (int)((row + 1) * cell) - 1;
-                  int m  = Math.max(2, (int)(cell * 0.04f));
-                  int[] c = {
-                      safePixel(px, x0 + m, y0 + m), safePixel(px, x1 - m, y0 + m),
-                      safePixel(px, x0 + m, y1 - m), safePixel(px, x1 - m, y1 - m)
-                  };
-                  int[] lum = {luminance(c[0]), luminance(c[1]), luminance(c[2]), luminance(c[3])};
-                  int minI = 0, maxI = 0;
-                  for (int i = 1; i < 4; i++) {
-                      if (lum[i] < lum[minI]) minI = i;
-                      if (lum[i] > lum[maxI]) maxI = i;
-                  }
-                  int r = 0, g = 0, b = 0, n = 0;
-                  for (int i = 0; i < 4; i++) {
-                      if (i != minI && i != maxI) {
-                          r += Color.red(c[i]); g += Color.green(c[i]); b += Color.blue(c[i]); n++;
-                      }
-                  }
-                  if (n == 0) { r = Color.red(c[0]); g = Color.green(c[0]); b = Color.blue(c[0]); n = 1; }
-                  return Color.rgb(r / n, g / n, b / n);
+                  int x0 = boardLeft + (int)(col*cell), y0 = boardTop + (int)(row*cell);
+                  int x1 = boardLeft + (int)((col+1)*cell)-1, y1 = boardTop + (int)((row+1)*cell)-1;
+                  int m  = Math.max(2, (int)(cell*0.04f));
+                  int[] c = {safePixel(px,x0+m,y0+m), safePixel(px,x1-m,y0+m),
+                             safePixel(px,x0+m,y1-m), safePixel(px,x1-m,y1-m)};
+                  int[] lum = {luminance(c[0]),luminance(c[1]),luminance(c[2]),luminance(c[3])};
+                  int minI=0, maxI=0;
+                  for (int i=1;i<4;i++){if(lum[i]<lum[minI])minI=i;if(lum[i]>lum[maxI])maxI=i;}
+                  int r=0,g=0,b=0,n=0;
+                  for (int i=0;i<4;i++) if(i!=minI&&i!=maxI){r+=Color.red(c[i]);g+=Color.green(c[i]);b+=Color.blue(c[i]);n++;}
+                  if(n==0){r=Color.red(c[0]);g=Color.green(c[0]);b=Color.blue(c[0]);n=1;}
+                  return Color.rgb(r/n,g/n,b/n);
               }
 
-              // ======================= Утилиты ==============================
+              // ====================== Утилиты ==============================
 
               private static int[] loadPixels(Bitmap image) {
-                  int W = image.getWidth(), H = image.getHeight();
-                  int[] px = new int[W * H];
-                  image.getPixels(px, 0, W, 0, 0, W, H);
-                  return px;
+                  int W=image.getWidth(), H=image.getHeight();
+                  int[] px=new int[W*H]; image.getPixels(px,0,W,0,0,W,H); return px;
               }
 
               private int safePixel(int[] px, int x, int y) {
-                  x = Math.max(0, Math.min(screenW - 1, x));
-                  y = Math.max(0, Math.min(screenH - 1, y));
-                  return px[y * screenW + x];
+                  x=Math.max(0,Math.min(screenW-1,x)); y=Math.max(0,Math.min(screenH-1,y));
+                  return px[y*screenW+x];
               }
 
               private static int colorDist(int a, int b) {
-                  return Math.abs(Color.red(a)   - Color.red(b))
-                       + Math.abs(Color.green(a) - Color.green(b))
-                       + Math.abs(Color.blue(a)  - Color.blue(b));
+                  return Math.abs(Color.red(a)-Color.red(b))
+                       + Math.abs(Color.green(a)-Color.green(b))
+                       + Math.abs(Color.blue(a)-Color.blue(b));
               }
 
               private static int luminance(int color) {
-                  return Color.red(color) + Color.green(color) + Color.blue(color);
+                  return Color.red(color)+Color.green(color)+Color.blue(color);
               }
 
               private static float energy(float[] f) {
-                  float s = 0; for (float v : f) s += v; return s / f.length;
+                  float s=0; for (float v:f) s+=v; return s/f.length;
               }
 
               private static float similarity(float[] a, float[] b) {
-                  float sum = 0;
-                  for (int i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
-                  return sum / a.length;
+                  float sum=0; for (int i=0;i<a.length;i++) sum+=Math.abs(a[i]-b[i]); return sum/a.length;
               }
 
               private static float[] average(List<float[]> list) {
-                  float[] result = new float[N * N];
-                  for (float[] f : list) for (int i = 0; i < result.length; i++) result[i] += f[i];
-                  for (int i = 0; i < result.length; i++) result[i] /= list.size();
-                  return result;
+                  float[] r=new float[N*N];
+                  for (float[] f:list) for (int i=0;i<r.length;i++) r[i]+=f[i];
+                  for (int i=0;i<r.length;i++) r[i]/=list.size();
+                  return r;
               }
 
-              // ======================= Публичный интерфейс ==================
+              // ====================== Публичный интерфейс ==================
 
-              /**
-               * Конвертирует ENGINE-индекс клетки в VISUAL-индекс (для рисования стрелок).
-               * При flipped=true engine[i] отображается на экране в visual[63-i].
-               */
-              int engineToVisual(int engineIdx) {
-                  return flipped ? (63 - engineIdx) : engineIdx;
-              }
+              /** Конвертирует engine-индекс в visual (для рисования стрелок на экране). */
+              int engineToVisual(int engineIdx) { return flipped ? (63-engineIdx) : engineIdx; }
 
               /**
                * Читает позицию и возвращает 64 символа в ENGINE-координатах (a8=0, h1=63).
                * Работает при любой ориентации доски.
                */
               char[] read(Bitmap image) throws IOException {
-                  if (image.getWidth() != screenW || image.getHeight() != screenH) {
+                  if (image.getWidth()!=screenW || image.getHeight()!=screenH) {
                       throw new IOException("Размер экрана изменился. Перезапусти помощника.");
                   }
                   int[] px = loadPixels(image);
                   char[] result = new char[64];
-                  int wk = 0, bk = 0;
+                  int wk=0, bk=0;
                   StringBuilder hardFail = new StringBuilder();
 
-                  for (int vi = 0; vi < 64; vi++) {   // vi = visual index
+                  for (int vi = 0; vi < 64; vi++) {
+                      int ei = flipped ? (63-vi) : vi;
                       float[] feat = feature(px, vi);
+                      float qEnergy = energy(feat);
 
-                      if (energy(feat) < 0.015f) {
-                          // Пустая клетка → записываем '.' в engine-координату
-                          int ei = flipped ? (63 - vi) : vi;
-                          result[ei] = '.';
-                          continue;
-                      }
+                      // Пустая клетка
+                      if (qEnergy < EMPTY_ENERGY) { result[ei]='.'; continue; }
 
-                      float best = Float.MAX_VALUE, second = Float.MAX_VALUE;
-                      char piece = '?';
-                      for (Map.Entry<Character, float[]> e : templates.entrySet()) {
+                      // Поиск лучшего совпадения
+                      float best=Float.MAX_VALUE, second=Float.MAX_VALUE;
+                      char piece='?'; float[] bestTpl=null;
+                      for (Map.Entry<Character,float[]> e : templates.entrySet()) {
                           float score = similarity(feat, e.getValue());
-                          if (score < best) { second = best; best = score; piece = e.getKey(); }
-                          else if (score < second) second = score;
+                          if (score<best){second=best; best=score; piece=e.getKey(); bestTpl=e.getValue();}
+                          else if (score<second) second=score;
                       }
 
-                      boolean ambiguous = best > MATCH_ABS
-                          || (second < Float.MAX_VALUE && best / second > MATCH_RATIO);
+                      // Проверка энергетической совместимости:
+                      // если клетка выглядит гораздо пустее шаблона — ложное совпадение
+                      float tEnergy = bestTpl!=null ? energy(bestTpl) : 0f;
+                      boolean energyMismatch = tEnergy > TEMPLATE_ENERGY
+                          && qEnergy < ENERGY_RATIO * tEnergy;
 
-                      // Мягкое сомнение — принимаем лучший вариант, жёсткое — ошибка
-                      if (ambiguous && best > MATCH_ABS * 1.5f) {
-                          String sq = "" + (char)('a' + vi % 8) + (8 - vi / 8);
-                          hardFail.append(sq);
+                      if (energyMismatch) {
+                          // Клетка слишком «пустая» для этого шаблона → считаем пустой
+                          result[ei]='.'; continue;
                       }
 
-                      int ei = flipped ? (63 - vi) : vi;
-                      result[ei] = piece;
-                      if (result[ei] == 'K') wk++;
-                      if (result[ei] == 'k') bk++;
+                      // Проверка качества совпадения
+                      boolean ambiguous = best>MATCH_ABS
+                          || (second<Float.MAX_VALUE && best/second>MATCH_RATIO);
+                      if (ambiguous && best>MATCH_ABS*1.4f) {
+                          hardFail.append((char)('a'+vi%8)).append(8-vi/8);
+                      }
+
+                      result[ei]=piece;
+                      if (result[ei]=='K') wk++;
+                      if (result[ei]=='k') bk++;
                   }
 
-                  if (hardFail.length() > 0) {
+                  if (hardFail.length()>0) {
                       throw new IOException(
-                          "Неуверенное распознавание: " + hardFail +
+                          "Неуверенное распознавание: "+hardFail+
                           ". Дождись конца анимации и повтори.");
                   }
-                  if (wk != 1 || bk != 1) {
+                  if (wk!=1 || bk!=1) {
                       throw new IOException(
-                          "Не удалось найти обоих королей (" + wk + "W+" + bk + "B). " +
-                          "Убедись что доска полностью видна.");
+                          "Не удалось найти обоих королей ("+wk+"W+"+bk+"B). " +
+                          "Нажми «Калибровка» заново.");
                   }
                   return result;
               }
