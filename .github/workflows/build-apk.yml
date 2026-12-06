@@ -509,11 +509,11 @@ jobs:
               private static final int MIN_CONTRAST = 55;   // мин. контраст соседних клеток доски
 
               // --- Пороги для непрерывного признака (colorDist / 60, диапазон 0..1) ---
-              private static final float EMPTY_ENERGY    = 0.025f; // ниже → пустая клетка
-              private static final float TEMPLATE_ENERGY = 0.040f; // ниже → шаблон ненадёжен
-              private static final float MATCH_ABS       = 0.13f;  // макс. MAD для совпадения
-              private static final float MATCH_RATIO     = 0.93f;  // лучший / второй
-              private static final float ENERGY_RATIO    = 0.30f;  // мин. отношение энергий
+              private static final float EMPTY_ENERGY    = 0.022f; // ниже → пустая клетка
+              private static final float TEMPLATE_ENERGY = 0.038f; // ниже → шаблон ненадёжен
+              private static final float MATCH_ABS       = 0.19f;  // граница «плохого» совпадения
+              private static final float ENERGY_RATIO    = 0.28f;  // мин. отношение энергий
+              private static final int   MAX_BAD         = 5;      // макс. «плохих» клеток
 
               // --- Начальные позиции ---
               // Нормальная (белые снизу): visual[i] == engine[i]
@@ -770,7 +770,7 @@ jobs:
                   int[] px = loadPixels(image);
                   char[] result = new char[64];
                   int wk=0, bk=0;
-                  StringBuilder hardFail = new StringBuilder();
+                  int badCount = 0;
 
                   for (int vi = 0; vi < 64; vi++) {
                       int ei = flipped ? (63-vi) : vi;
@@ -778,48 +778,42 @@ jobs:
                       float qEnergy = energy(feat);
 
                       // Пустая клетка
-                      if (qEnergy < EMPTY_ENERGY) { result[ei]='.'; continue; }
+                      if (qEnergy < EMPTY_ENERGY) { result[ei] = '.'; continue; }
 
-                      // Поиск лучшего совпадения
-                      float best=Float.MAX_VALUE, second=Float.MAX_VALUE;
-                      char piece='?'; float[] bestTpl=null;
-                      for (Map.Entry<Character,float[]> e : templates.entrySet()) {
+                      // Поиск лучшего совпадения среди шаблонов
+                      float best = Float.MAX_VALUE;
+                      char piece = '.'; float[] bestTpl = null;
+                      for (Map.Entry<Character, float[]> e : templates.entrySet()) {
                           float score = similarity(feat, e.getValue());
-                          if (score<best){second=best; best=score; piece=e.getKey(); bestTpl=e.getValue();}
-                          else if (score<second) second=score;
+                          if (score < best) { best = score; piece = e.getKey(); bestTpl = e.getValue(); }
                       }
 
                       // Проверка энергетической совместимости:
-                      // если клетка выглядит гораздо пустее шаблона — ложное совпадение
-                      float tEnergy = bestTpl!=null ? energy(bestTpl) : 0f;
-                      boolean energyMismatch = tEnergy > TEMPLATE_ENERGY
-                          && qEnergy < ENERGY_RATIO * tEnergy;
-
-                      if (energyMismatch) {
-                          // Клетка слишком «пустая» для этого шаблона → считаем пустой
-                          result[ei]='.'; continue;
+                      // если клетка выглядит гораздо пустее шаблона → скорее пустая
+                      float tEnergy = bestTpl != null ? energy(bestTpl) : 0f;
+                      if (tEnergy > TEMPLATE_ENERGY && qEnergy < ENERGY_RATIO * tEnergy) {
+                          result[ei] = '.'; continue;
                       }
 
-                      // Проверка качества совпадения
-                      boolean ambiguous = best>MATCH_ABS
-                          || (second<Float.MAX_VALUE && best/second>MATCH_RATIO);
-                      if (ambiguous && best>MATCH_ABS*1.4f) {
-                          hardFail.append((char)('a'+vi%8)).append(8-vi/8);
-                      }
+                      // Плохое совпадение — считаем, но не бросаем ошибку немедленно
+                      if (best > MATCH_ABS) badCount++;
 
-                      result[ei]=piece;
-                      if (result[ei]=='K') wk++;
-                      if (result[ei]=='k') bk++;
+                      // Всегда берём лучший вариант — выбросить ошибку по одной клетке
+                      // слишком жёстко; финальную валидацию делаем по королям и badCount
+                      result[ei] = piece;
+                      if (result[ei] == 'K') wk++;
+                      if (result[ei] == 'k') bk++;
                   }
 
-                  if (hardFail.length()>0) {
+                  // Слишком много плохих совпадений → что-то серьёзно не так
+                  if (badCount > MAX_BAD) {
                       throw new IOException(
-                          "Неуверенное распознавание: "+hardFail+
-                          ". Дождись конца анимации и повтори.");
+                          "Слишком много неуверенных клеток (" + badCount + "). " +
+                          "Дождись конца анимации или нажми «Калибровка» заново.");
                   }
-                  if (wk!=1 || bk!=1) {
+                  if (wk != 1 || bk != 1) {
                       throw new IOException(
-                          "Не удалось найти обоих королей ("+wk+"W+"+bk+"B). " +
+                          "Не удалось найти обоих королей (" + wk + "W+" + bk + "B). " +
                           "Нажми «Калибровка» заново.");
                   }
                   return result;
