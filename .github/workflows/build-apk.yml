@@ -140,6 +140,7 @@ jobs:
           package ru.chesscoach;
 
           import android.Manifest;
+          import android.animation.ValueAnimator;
           import android.app.Activity;
           import android.content.Intent;
           import android.content.pm.PackageManager;
@@ -153,8 +154,13 @@ jobs:
           import android.os.Bundle;
           import android.provider.Settings;
           import android.view.Gravity;
+          import android.view.MotionEvent;
           import android.view.View;
           import android.view.WindowInsets;
+          import android.view.animation.AccelerateDecelerateInterpolator;
+          import android.view.animation.DecelerateInterpolator;
+          import android.widget.FrameLayout;
+          import android.widget.HorizontalScrollView;
           import android.widget.LinearLayout;
           import android.widget.ScrollView;
           import android.widget.TextView;
@@ -163,11 +169,31 @@ jobs:
           public class MainActivity extends Activity {
               private static final int CAPTURE = 100;
 
-              private static final int BG     = 0xFF15171A;
-              private static final int CARD   = 0xFF20242A;
-              private static final int ACCENT = 0xFF3FA34D;
-              private static final int TEXT   = 0xFFF2F4F7;
-              private static final int MUTED  = 0xFF9AA4AF;
+              // Цвета берутся из выбранной темы (см. applyThemeColors)
+              private int BG_TOP, BG_BOTTOM, CARD, ACCENT, ACCENT_2, ACCENT_LIGHT, TEXT, MUTED, ON_ACCENT, LINE, PILL_TEXT;
+              private ru.chesscoach.Settings theme;
+
+              private static int mix(int a, int b, float t) { return ru.chesscoach.Settings.mix(a, b, t); }
+
+              private void applyThemeColors() {
+                  theme = new ru.chesscoach.Settings();
+                  theme.load(this);
+                  int bg = theme.panelBg;
+                  TEXT         = theme.textColor;
+                  ACCENT       = theme.accent;
+                  ON_ACCENT    = theme.onAccent();
+                  ACCENT_2     = mix(theme.accent, Color.BLACK, 0.28f);
+                  ACCENT_LIGHT = mix(theme.accent, Color.WHITE, 0.22f);
+                  BG_TOP       = mix(bg, theme.accent, 0.22f);
+                  BG_BOTTOM    = bg;
+                  CARD         = mix(bg, TEXT, 0.07f);
+                  MUTED        = ru.chesscoach.Settings.withAlpha(TEXT, 0.62f);
+                  LINE         = ru.chesscoach.Settings.withAlpha(TEXT, 0.22f);
+                  PILL_TEXT    = ru.chesscoach.Settings.isLight(bg) ? mix(theme.accent, Color.BLACK, 0.25f)
+                                                                   : mix(theme.accent, Color.WHITE, 0.55f);
+              }
+
+              private ValueAnimator pulse;
 
               private int dp(float v) {
                   return Math.round(v * getResources().getDisplayMetrics().density);
@@ -189,19 +215,72 @@ jobs:
                   return t;
               }
 
-              private void addCard(LinearLayout root, String number, String title, String body) {
+              private GradientDrawable gradientCircle() {
+                  GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                      new int[]{ACCENT_LIGHT, ACCENT_2});
+                  g.setShape(GradientDrawable.OVAL);
+                  return g;
+              }
+
+              /** Логотип: конь в круге со светящимся ореолом. */
+              private View buildLogo() {
+                  FrameLayout box = new FrameLayout(this);
+
+                  View halo = new View(this);
+                  GradientDrawable hg = new GradientDrawable();
+                  hg.setShape(GradientDrawable.OVAL);
+                  hg.setColor(0x223FA34D);
+                  halo.setBackground(hg);
+                  box.addView(halo, new FrameLayout.LayoutParams(dp(112), dp(112), Gravity.CENTER));
+
+                  View ring = new View(this);
+                  GradientDrawable rg = new GradientDrawable();
+                  rg.setShape(GradientDrawable.OVAL);
+                  rg.setColor(0x333FA34D);
+                  ring.setBackground(rg);
+                  box.addView(ring, new FrameLayout.LayoutParams(dp(94), dp(94), Gravity.CENTER));
+
+                  TextView knight = label("♞", 42, Color.WHITE, true);
+                  knight.setGravity(Gravity.CENTER);
+                  knight.setBackground(gradientCircle());
+                  box.addView(knight, new FrameLayout.LayoutParams(dp(76), dp(76), Gravity.CENTER));
+
+                  // Мягкое «дыхание» ореола
+                  ValueAnimator breathe = ValueAnimator.ofFloat(0.94f, 1.06f);
+                  breathe.setDuration(1800);
+                  breathe.setRepeatCount(ValueAnimator.INFINITE);
+                  breathe.setRepeatMode(ValueAnimator.REVERSE);
+                  breathe.setInterpolator(new AccelerateDecelerateInterpolator());
+                  breathe.addUpdateListener(a -> {
+                      float f = (Float) a.getAnimatedValue();
+                      halo.setScaleX(f); halo.setScaleY(f);
+                  });
+                  breathe.start();
+                  return box;
+              }
+
+              private TextView pill(String text) {
+                  TextView t = label(text, 11, PILL_TEXT, true);
+                  t.setPadding(dp(12), dp(6), dp(12), dp(6));
+                  GradientDrawable g = round(ru.chesscoach.Settings.withAlpha(ACCENT, 0.14f), 14);
+                  g.setStroke(dp(1), ru.chesscoach.Settings.withAlpha(ACCENT, 0.40f));
+                  t.setBackground(g);
+                  return t;
+              }
+
+              private View addCard(LinearLayout root, String number, String title, String body) {
                   LinearLayout card = new LinearLayout(this);
                   card.setOrientation(LinearLayout.HORIZONTAL);
-                  card.setBackground(round(CARD, 18));
+                  card.setGravity(Gravity.CENTER_VERTICAL);
+                  GradientDrawable bg = round(CARD, 18);
+                  bg.setStroke(dp(1), 0x14FFFFFF);
+                  card.setBackground(bg);
                   card.setPadding(dp(16), dp(14), dp(16), dp(14));
 
-                  TextView num = label(number, 15, Color.WHITE, true);
+                  TextView num = label(number, 15, ON_ACCENT, true);
                   num.setGravity(Gravity.CENTER);
-                  GradientDrawable circle = new GradientDrawable();
-                  circle.setShape(GradientDrawable.OVAL);
-                  circle.setColor(ACCENT);
-                  num.setBackground(circle);
-                  LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(dp(30), dp(30));
+                  num.setBackground(gradientCircle());
+                  LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(dp(32), dp(32));
                   nlp.setMargins(0, 0, dp(14), 0);
                   card.addView(num, nlp);
 
@@ -219,53 +298,172 @@ jobs:
                       LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                   lp.setMargins(0, 0, 0, dp(10));
                   root.addView(card, lp);
+                  return card;
               }
 
               private TextView bigButton(String text, boolean filled) {
-                  TextView b = label(text, 16, filled ? Color.WHITE : TEXT, true);
+                  TextView b = label(text, 16, filled ? ON_ACCENT : TEXT, true);
                   b.setGravity(Gravity.CENTER);
-                  GradientDrawable g = round(filled ? ACCENT : Color.TRANSPARENT, 16);
-                  if (!filled) g.setStroke(dp(2), 0xFF3A4048);
+                  b.setLetterSpacing(0.02f);
+                  GradientDrawable g;
+                  if (filled) {
+                      g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                          new int[]{ACCENT_LIGHT, ACCENT_2});
+                      g.setCornerRadius(dp(18));
+                  } else {
+                      g = round(Color.TRANSPARENT, 18);
+                      g.setStroke(dp(2), LINE);
+                  }
                   b.setBackground(g);
                   b.setClickable(true);
                   b.setOnTouchListener((v, e) -> {
                       int a = e.getAction();
-                      if (a == android.view.MotionEvent.ACTION_DOWN) v.setAlpha(0.7f);
-                      else if (a == android.view.MotionEvent.ACTION_UP
-                          || a == android.view.MotionEvent.ACTION_CANCEL) v.setAlpha(1f);
+                      if (a == MotionEvent.ACTION_DOWN) v.setAlpha(0.7f);
+                      else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) v.setAlpha(1f);
                       return false;
                   });
                   return b;
               }
 
+              /** Плавное появление: прозрачность и сдвиг снизу с задержкой. */
+              private LinearLayout.LayoutParams cardLp() {
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(98),
+                      LinearLayout.LayoutParams.WRAP_CONTENT);
+                  lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+                  return lp;
+              }
+
+              /** Карточка темы с мини-превью: акцент, цвет стрелки, название. */
+              private View themeCard(int i) {
+                  final int idx = i;
+                  int bg = ru.chesscoach.Settings.themeBg(i);
+                  int fg = ru.chesscoach.Settings.textFor(bg);
+                  boolean sel = theme.theme == i;
+
+                  LinearLayout card = new LinearLayout(this);
+                  card.setOrientation(LinearLayout.VERTICAL);
+                  card.setPadding(dp(12), dp(12), dp(12), dp(10));
+                  GradientDrawable g = round(bg, 16);
+                  g.setStroke(dp(sel ? 3 : 1),
+                      sel ? ru.chesscoach.Settings.themeAccent(i) : ru.chesscoach.Settings.withAlpha(fg, 0.25f));
+                  card.setBackground(g);
+
+                  LinearLayout dots = new LinearLayout(this);
+                  dots.setGravity(Gravity.CENTER_VERTICAL);
+                  dots.addView(circle(ru.chesscoach.Settings.themeAccent(i), 20, fg));
+                  View arrow = circle(ru.chesscoach.Settings.themeArrow(i), 13, fg);
+                  ((LinearLayout.LayoutParams) arrow.getLayoutParams()).setMargins(dp(6), 0, 0, 0);
+                  dots.addView(arrow);
+                  card.addView(dots);
+
+                  TextView name = label(ru.chesscoach.Settings.THEME_NAMES[i], 12, fg, true);
+                  name.setPadding(0, dp(10), 0, 0);
+                  card.addView(name);
+
+                  card.setOnClickListener(v -> {
+                      theme.applyTheme(idx);
+                      theme.save(this);
+                      recreate();
+                  });
+                  return card;
+              }
+
+              private View circle(int color, int sizeDp, int ringBase) {
+                  View d = new View(this);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setShape(GradientDrawable.OVAL);
+                  g.setColor(color);
+                  g.setStroke(dp(1), ru.chesscoach.Settings.withAlpha(ringBase, 0.25f));
+                  d.setBackground(g);
+                  d.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+                  return d;
+              }
+
+              private void reveal(View v, long delay) {
+                  v.setAlpha(0f);
+                  v.setTranslationY(dp(18));
+                  v.animate().alpha(1f).translationY(0f)
+                      .setStartDelay(delay).setDuration(420)
+                      .setInterpolator(new DecelerateInterpolator()).start();
+              }
+
               @Override protected void onCreate(Bundle state) {
                   super.onCreate(state);
+                  applyThemeColors();
                   int pad = dp(20);
 
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
-                  root.setPadding(pad, dp(24), pad, pad);
+                  root.setPadding(pad, dp(28), pad, pad);
 
-                  root.addView(label("♞  Шахматный тренер", 26, TEXT, true));
-                  TextView sub = label("Подсказки и разбор ходов для тренировки с ботом. "
-                      + "Всё считается на телефоне, интернет не нужен.", 14, MUTED, false);
+                  // Шапка
+                  LinearLayout hero = new LinearLayout(this);
+                  hero.setOrientation(LinearLayout.VERTICAL);
+                  hero.setGravity(Gravity.CENTER_HORIZONTAL);
+                  hero.addView(buildLogo(), new LinearLayout.LayoutParams(dp(112), dp(112)));
+
+                  TextView title = label("Шахматный тренер", 28, TEXT, true);
+                  title.setGravity(Gravity.CENTER);
+                  title.setLetterSpacing(0.02f);
+                  title.setPadding(0, dp(16), 0, dp(6));
+                  hero.addView(title);
+
+                  TextView sub = label("Подсказки и разбор ходов для тренировки с ботом",
+                      14, MUTED, false);
+                  sub.setGravity(Gravity.CENTER);
                   sub.setLineSpacing(0f, 1.15f);
-                  sub.setPadding(0, dp(6), 0, dp(20));
-                  root.addView(sub);
+                  hero.addView(sub);
 
-                  addCard(root, "1", "Включи помощника",
-                      "Разреши показ поверх окон и захват всего экрана.");
-                  addCard(root, "2", "Открой партию с ботом",
-                      "Доска целиком на экране, начальная позиция, ничего не выбрано.");
-                  addCard(root, "3", "Нажми «Калибровка»",
-                      "Приложение запомнит доску и фигуры. Подходит любая сторона и размер доски.");
-                  addCard(root, "4", "Думай сам",
-                      "«Подсказка» покажет фигуру, «Ответ» — полный ход и оценку.");
-                  addCard(root, "5", "Проверь себя",
-                      "После хода и ответа бота нажми «Подсказка»: приложение оценит твой прошлый ход.");
+                  LinearLayout pills = new LinearLayout(this);
+                  pills.setGravity(Gravity.CENTER);
+                  pills.setPadding(0, dp(14), 0, dp(22));
+                  String[] names = {"Stockfish 10", "Без интернета", "На телефоне"};
+                  for (String n : names) {
+                      LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                      plp.setMargins(dp(4), 0, dp(4), 0);
+                      pills.addView(pill(n), plp);
+                  }
+                  hero.addView(pills);
+                  root.addView(hero);
+                  reveal(hero, 0);
+
+                  // Шаги
+                  View[] cards = {
+                      addCard(root, "1", "Включи помощника",
+                          "Разреши показ поверх окон и захват всего экрана."),
+                      addCard(root, "2", "Открой партию с ботом",
+                          "Доска целиком на экране, начальная позиция, ничего не выбрано."),
+                      addCard(root, "3", "Нажми «Калибровка»",
+                          "Приложение запомнит доску и фигуры. Подходит любая сторона и размер доски."),
+                      addCard(root, "4", "Думай сам",
+                          "«Подсказка» покажет фигуру, «Ответ» — полный ход и оценку."),
+                      addCard(root, "5", "Проверь себя",
+                          "После хода и ответа бота нажми «Подсказка»: приложение оценит твой прошлый ход.")
+                  };
+                  for (int i = 0; i < cards.length; i++) reveal(cards[i], 140L + 90L * i);
+
+                  // Выбор оформления
+                  TextView themeTitle = label("ОФОРМЛЕНИЕ", 10, theme.headerColor, true);
+                  themeTitle.setLetterSpacing(0.12f);
+                  themeTitle.setPadding(dp(4), dp(8), 0, dp(8));
+                  root.addView(themeTitle);
+                  LinearLayout themeLine = new LinearLayout(this);
+                  for (int i = 0; i < ru.chesscoach.Settings.THEME_NAMES.length; i++) {
+                      themeLine.addView(themeCard(i), cardLp());
+                  }
+                  HorizontalScrollView themeScroll = new HorizontalScrollView(this);
+                  themeScroll.setHorizontalScrollBarEnabled(false);
+                  themeScroll.addView(themeLine);
+                  LinearLayout.LayoutParams tslp = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  tslp.setMargins(0, 0, 0, dp(14));
+                  root.addView(themeScroll, tslp);
+                  reveal(themeScroll, 140L + 90L * cards.length);
 
                   TextView tip = label("Перед нажатием кнопок сними выделение с фигуры и дождись "
-                      + "конца анимации. Панель двигается за заголовок.", 12, MUTED, false);
+                      + "конца анимации. Панель двигается за заголовок, оформление меняется в ⚙.",
+                      12, MUTED, false);
                   tip.setLineSpacing(0f, 1.15f);
                   tip.setPadding(dp(4), dp(4), dp(4), dp(18));
                   root.addView(tip);
@@ -286,24 +484,42 @@ jobs:
                       startActivityForResult(manager.createScreenCaptureIntent(), CAPTURE);
                   });
                   LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                      LinearLayout.LayoutParams.MATCH_PARENT, dp(54));
+                      LinearLayout.LayoutParams.MATCH_PARENT, dp(56));
                   blp.setMargins(0, 0, 0, dp(10));
                   root.addView(start, blp);
+                  reveal(start, 140L + 90L * cards.length);
 
                   TextView stop = bigButton("Остановить", false);
                   stop.setOnClickListener(v -> stopService(new Intent(this, CoachService.class)));
                   root.addView(stop, new LinearLayout.LayoutParams(
-                      LinearLayout.LayoutParams.MATCH_PARENT, dp(54)));
+                      LinearLayout.LayoutParams.MATCH_PARENT, dp(56)));
+                  reveal(stop, 200L + 90L * cards.length);
 
                   TextView legal = label("Только для тренировки и игры с ботом.\n"
                       + "Движок: Stockfish 10, GPLv3. Исходники и лицензия — в архиве сборки.",
                       11, MUTED, false);
+                  legal.setGravity(Gravity.CENTER);
                   legal.setLineSpacing(0f, 1.15f);
-                  legal.setPadding(dp(4), dp(20), dp(4), 0);
+                  legal.setPadding(dp(4), dp(22), dp(4), 0);
                   root.addView(legal);
 
+                  // Лёгкая пульсация главной кнопки
+                  pulse = ValueAnimator.ofFloat(1f, 1.025f);
+                  pulse.setDuration(1300);
+                  pulse.setRepeatCount(ValueAnimator.INFINITE);
+                  pulse.setRepeatMode(ValueAnimator.REVERSE);
+                  pulse.setInterpolator(new AccelerateDecelerateInterpolator());
+                  pulse.addUpdateListener(a -> {
+                      float f = (Float) a.getAnimatedValue();
+                      start.setScaleX(f); start.setScaleY(f);
+                  });
+                  pulse.setStartDelay(1400);
+                  pulse.start();
+
                   ScrollView scroll = new ScrollView(this);
-                  scroll.setBackgroundColor(BG);
+                  scroll.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                      new int[]{BG_TOP, BG_BOTTOM}));
+                  scroll.setVerticalScrollBarEnabled(false);
                   scroll.addView(root);
                   scroll.setOnApplyWindowInsetsListener((v, insets) -> {
                       Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
@@ -311,12 +527,24 @@ jobs:
                       return insets;
                   });
                   setContentView(scroll);
+                  android.view.WindowInsetsController wic = getWindow().getInsetsController();
+                  if (wic != null) {
+                      int flags = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                          | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                      wic.setSystemBarsAppearance(
+                          ru.chesscoach.Settings.isLight(theme.panelBg) ? flags : 0, flags);
+                  }
 
                   if (Build.VERSION.SDK_INT >= 33
                       && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                           != PackageManager.PERMISSION_GRANTED) {
                       requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
                   }
+              }
+
+              @Override protected void onDestroy() {
+                  if (pulse != null) pulse.cancel();
+                  super.onDestroy();
               }
 
               @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -340,43 +568,59 @@ jobs:
           import android.content.SharedPreferences;
           import android.graphics.Color;
 
-          /** Настройки внешнего вида: темы, стрелка, подсветка, панель. Сохраняются в SharedPreferences. */
+          /** Настройки внешнего вида: темы, свои цвета, стрелка, подсветка, панель. */
           class Settings {
               private static final String PREFS = "chesscoach_prefs";
 
-              static final String[] THEME_NAMES = {"Классика", "Тёмная", "Светлая", "Неон", "Океан"};
+              static final String[] THEME_NAMES = {
+                  "Классика", "Графит", "Светлая", "Неон", "Океан",
+                  "Закат", "Лес", "Сакура", "Золото", "Лаванда"};
+              private static final int[] T_BG = {
+                  0xFF23262A, 0xFF16181B, 0xFFF4F6F8, 0xFF0D0221, 0xFF0B2A3C,
+                  0xFF2B1620, 0xFF14231B, 0xFFFFF1F4, 0xFF1A1710, 0xFFF1EEFB};
+              private static final int[] T_ACCENT = {
+                  0xFF3FA34D, 0xFF6B7785, 0xFF2F7DF6, 0xFF9D4EDD, 0xFF0597A7,
+                  0xFFFF6B4A, 0xFF4CAF7A, 0xFFE8537A, 0xFFD4A537, 0xFF7C5CE0};
               private static final int[] T_ARROW = {
-                  Color.rgb(76, 175, 80), Color.rgb(255, 255, 255), Color.rgb(33, 150, 243),
-                  Color.rgb(0, 255, 200), Color.rgb(0, 188, 212)};
+                  Color.rgb(76, 175, 80),  Color.rgb(255, 255, 255), Color.rgb(33, 150, 243),
+                  Color.rgb(0, 255, 200),  Color.rgb(0, 200, 220),   Color.rgb(255, 138, 76),
+                  Color.rgb(129, 199, 132), Color.rgb(233, 30, 99),  Color.rgb(255, 200, 60),
+                  Color.rgb(124, 92, 224)};
               private static final int[] T_FROM = {
-                  Color.rgb(255, 193, 7), Color.rgb(120, 144, 156), Color.rgb(255, 152, 0),
-                  Color.rgb(255, 0, 170), Color.rgb(255, 235, 59)};
+                  Color.rgb(255, 193, 7),  Color.rgb(140, 150, 160), Color.rgb(255, 152, 0),
+                  Color.rgb(255, 0, 170),  Color.rgb(255, 235, 59),  Color.rgb(255, 214, 102),
+                  Color.rgb(255, 213, 79), Color.rgb(255, 183, 77),  Color.rgb(255, 255, 255),
+                  Color.rgb(255, 171, 64)};
               private static final int[] T_TO = {
-                  Color.rgb(76, 175, 80), Color.rgb(255, 255, 255), Color.rgb(33, 150, 243),
-                  Color.rgb(0, 255, 200), Color.rgb(0, 188, 212)};
-              private static final int[] T_PANEL  = {0xFF23262A, 0xFF121212, 0xFFF5F5F5, 0xFF0D0221, 0xFF0B2A3C};
-              private static final int[] T_ACCENT = {0xFF2E7D32, 0xFF455A64, 0xFF1976D2, 0xFF7B1FA2, 0xFF00838F};
-              private static final int[] T_TEXT   = {0xFFFFFFFF, 0xFFEEEEEE, 0xFF212121, 0xFFF3E5F5, 0xFFFFFFFF};
-              private static final int[] T_HEADER = {0xFF90CAF9, 0xFF90A4AE, 0xFF1565C0, 0xFF00FFC8, 0xFF80DEEA};
-              private static final int[] T_CHIP   = {0xFF32373D, 0xFF2A2A2A, 0xFFE0E0E0, 0xFF241046, 0xFF14425A};
+                  Color.rgb(76, 175, 80),  Color.rgb(255, 255, 255), Color.rgb(33, 150, 243),
+                  Color.rgb(0, 255, 200),  Color.rgb(0, 200, 220),   Color.rgb(255, 107, 74),
+                  Color.rgb(102, 187, 106), Color.rgb(233, 30, 99),  Color.rgb(255, 200, 60),
+                  Color.rgb(124, 92, 224)};
 
-              // Тема и оформление панели
+              private static final int DARK_TEXT  = 0xFF1B1E22;
+              private static final int LIGHT_TEXT = 0xFFF5F7FA;
+
+              // Тема (-1 — свои цвета) и оформление панели
               int theme = 0;
               int panelBg;
               int accent;
+              // Производные цвета (считаются из panelBg и accent)
               int textColor;
               int headerColor;
               int chipColor;
 
-              // Стрелка: 0 — простая, 1 — с контуром, 2 — со свечением
+              // Стрелка: 0 простая, 1 контур, 2 свечение, 3 градиент, 4 линия, 5 пунктир
               int   arrowStyle       = 1;
               int   arrowColor;
               float arrowAlpha       = 0.75f;
               float arrowWidthFrac   = 0.14f;
               float arrowTipFrac     = 0.18f;
 
-              // Подсветка клеток
+              // Подсветка клеток: 0 заливка, 1 рамка, 2 уголки, 3 круг, 4 свечение
               boolean showHighlight  = true;
+              int   highlightStyle   = 0;
+              // Анимация: 0 нет, 1 рисование, 2 рисование и пульс
+              int   animStyle        = 1;
               int   fromColor;
               int   toColor;
               float highlightAlpha   = 0.43f;
@@ -384,22 +628,54 @@ jobs:
 
               // Панель
               float panelAlpha       = 1.0f;
+              int   panelStyle       = 0;   // 0 стекло, 1 плоская, 2 контур, 3 акцент
+              int   corners          = 1;   // 0 острые, 1 мягкие, 2 круглые
 
               Settings() { reset(); }
 
+              // ---------- темы ----------
+
+              static int themeBg(int t)     { return T_BG[t]; }
               static int themeAccent(int t) { return T_ACCENT[t]; }
+              static int themeArrow(int t)  { return T_ARROW[t]; }
+
+              static boolean isLight(int rgb) {
+                  double l = (0.299 * Color.red(rgb) + 0.587 * Color.green(rgb)
+                      + 0.114 * Color.blue(rgb)) / 255.0;
+                  return l > 0.6;
+              }
+              /** Цвет текста, читаемый на данном фоне. */
+              static int textFor(int bg) { return isLight(bg) ? DARK_TEXT : LIGHT_TEXT; }
+
+              static int mix(int a, int b, float t) {
+                  return Color.rgb(
+                      Math.round(Color.red(a)   * (1 - t) + Color.red(b)   * t),
+                      Math.round(Color.green(a) * (1 - t) + Color.green(b) * t),
+                      Math.round(Color.blue(a)  * (1 - t) + Color.blue(b)  * t));
+              }
 
               void applyTheme(int t) {
-                  theme       = t;
-                  arrowColor  = T_ARROW[t];
-                  fromColor   = T_FROM[t];
-                  toColor     = T_TO[t];
-                  panelBg     = T_PANEL[t];
-                  accent      = T_ACCENT[t];
-                  textColor   = T_TEXT[t];
-                  headerColor = T_HEADER[t];
-                  chipColor   = T_CHIP[t];
+                  theme      = t;
+                  arrowColor = T_ARROW[t];
+                  fromColor  = T_FROM[t];
+                  toColor    = T_TO[t];
+                  panelBg    = T_BG[t];
+                  accent     = T_ACCENT[t];
+                  derive();
               }
+
+              /** Пересчитывает цвета текста, плашек и заголовков из фона и акцента. */
+              void derive() {
+                  textColor = textFor(panelBg);
+                  boolean light = isLight(panelBg);
+                  chipColor = mix(panelBg, textColor, light ? 0.08f : 0.10f);
+                  headerColor = light ? mix(accent, Color.BLACK, 0.20f) : mix(accent, Color.WHITE, 0.45f);
+              }
+
+              /** Цвет текста поверх акцентной заливки. */
+              int onAccent() { return isLight(accent) ? DARK_TEXT : Color.WHITE; }
+
+              // ---------- цвета с альфой ----------
 
               int arrowPaint() { return withAlpha(arrowColor, arrowAlpha); }
               int fromFill()   { return withAlpha(fromColor, highlightAlpha); }
@@ -410,6 +686,8 @@ jobs:
                       Color.red(rgb), Color.green(rgb), Color.blue(rgb));
               }
               private static int clamp(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
+
+              // ---------- сохранение / загрузка ----------
 
               void save(Context ctx) {
                   SharedPreferences.Editor ed =
@@ -428,9 +706,10 @@ jobs:
                   ed.putInt("arrowStyle",   arrowStyle);
                   ed.putInt("panelBg",      panelBg);
                   ed.putInt("accent",       accent);
-                  ed.putInt("textColor",    textColor);
-                  ed.putInt("headerColor",  headerColor);
-                  ed.putInt("chipColor",    chipColor);
+                  ed.putInt("panelStyle",   panelStyle);
+                  ed.putInt("corners",      corners);
+                  ed.putInt("hiStyle",      highlightStyle);
+                  ed.putInt("animStyle",    animStyle);
                   ed.apply();
               }
 
@@ -452,9 +731,12 @@ jobs:
                   arrowStyle      = p.getInt("arrowStyle",   arrowStyle);
                   panelBg         = p.getInt("panelBg",      panelBg);
                   accent          = p.getInt("accent",       accent);
-                  textColor       = p.getInt("textColor",    textColor);
-                  headerColor     = p.getInt("headerColor",  headerColor);
-                  chipColor       = p.getInt("chipColor",    chipColor);
+                  panelStyle      = p.getInt("panelStyle",   panelStyle);
+                  corners         = p.getInt("corners",      corners);
+                  highlightStyle  = p.getInt("hiStyle",      highlightStyle);
+                  animStyle       = p.getInt("animStyle",    animStyle);
+                  if (theme >= T_BG.length) theme = 0;
+                  derive();
               }
 
               void reset() {
@@ -464,9 +746,13 @@ jobs:
                   arrowWidthFrac  = 0.14f;
                   arrowTipFrac    = 0.18f;
                   showHighlight   = true;
+                  highlightStyle  = 0;
+                  animStyle       = 1;
                   highlightAlpha  = 0.43f;
                   borderWidthFrac = 0.06f;
                   panelAlpha      = 1.0f;
+                  panelStyle      = 0;
+                  corners         = 1;
               }
           }
           EOF_FILE_6
@@ -1034,14 +1320,19 @@ jobs:
           // SPDX-License-Identifier: GPL-3.0-or-later
           package ru.chesscoach;
 
+          import android.animation.ValueAnimator;
           import android.content.Context;
           import android.graphics.Canvas;
           import android.graphics.Color;
+          import android.graphics.DashPathEffect;
+          import android.graphics.LinearGradient;
           import android.graphics.Paint;
           import android.graphics.Path;
+          import android.graphics.Shader;
           import android.view.View;
+          import android.view.animation.DecelerateInterpolator;
 
-          /** Прозрачный оверлей на весь экран: подсвечивает клетки и рисует стрелку хода. */
+          /** Прозрачный оверлей на весь экран: подсветка клеток и стрелка хода в разных стилях. */
           class Marks extends View {
               private final Paint fill   = new Paint(Paint.ANTI_ALIAS_FLAG);
               private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1057,6 +1348,11 @@ jobs:
 
               private int from = -1;
               private int to   = -1;
+
+              private float appear = 1f;   // 0..1 — появление
+              private float pulse  = 0f;   // 0..1 — пульсация
+              private ValueAnimator appearAnim;
+              private ValueAnimator pulseAnim;
 
               Marks(Context context) {
                   super(context);
@@ -1078,21 +1374,69 @@ jobs:
                   this.cell      = cell;
                   this.from      = from;
                   this.to        = to;
+                  cancelAnims();
+                  if (settings.animStyle == 0) {
+                      appear = 1f; pulse = 0f;
+                  } else {
+                      appear = 0f;
+                      appearAnim = ValueAnimator.ofFloat(0f, 1f);
+                      appearAnim.setDuration(340);
+                      appearAnim.setInterpolator(new DecelerateInterpolator());
+                      appearAnim.addUpdateListener(a -> {
+                          appear = (float) a.getAnimatedValue();
+                          invalidate();
+                      });
+                      appearAnim.start();
+                      if (settings.animStyle == 2) {
+                          pulseAnim = ValueAnimator.ofFloat(0f, 1f);
+                          pulseAnim.setDuration(900);
+                          pulseAnim.setRepeatCount(ValueAnimator.INFINITE);
+                          pulseAnim.setRepeatMode(ValueAnimator.REVERSE);
+                          pulseAnim.addUpdateListener(a -> {
+                              pulse = (float) a.getAnimatedValue();
+                              invalidate();
+                          });
+                          pulseAnim.start();
+                      }
+                  }
                   invalidate();
               }
 
               void clear() {
+                  cancelAnims();
                   from = -1;
                   to   = -1;
                   invalidate();
               }
 
+              private void cancelAnims() {
+                  if (appearAnim != null) { appearAnim.cancel(); appearAnim = null; }
+                  if (pulseAnim != null)  { pulseAnim.cancel();  pulseAnim = null; }
+              }
+
+              @Override protected void onDetachedFromWindow() {
+                  cancelAnims();
+                  super.onDetachedFromWindow();
+              }
+
+              private static int fade(int argb, float f) {
+                  float k = Math.max(0f, Math.min(1f, f));
+                  return Color.argb(Math.round(Color.alpha(argb) * k),
+                      Color.red(argb), Color.green(argb), Color.blue(argb));
+              }
+
+              /** Общий множитель прозрачности: появление и (для «Пульса») мягкое мерцание. */
+              private float k() {
+                  return settings.animStyle == 2 ? appear * (0.70f + 0.30f * pulse) : appear;
+              }
+
               @Override protected void onDraw(Canvas canvas) {
                   if (from < 0 || cell <= 0) return;
+                  float k = k();
 
                   if (settings.showHighlight) {
-                      drawSquare(canvas, from, settings.fromFill(), settings.fromColor);
-                      if (to >= 0) drawSquare(canvas, to, settings.toFill(), settings.toColor);
+                      drawSquare(canvas, from, settings.fromColor, k);
+                      if (to >= 0) drawSquare(canvas, to, settings.toColor, k);
                   }
 
                   if (to >= 0) {
@@ -1100,36 +1444,95 @@ jobs:
                       float cy1 = boardTop  + (from / 8 + 0.5f) * cell;
                       float cx2 = boardLeft + (to   % 8 + 0.5f) * cell;
                       float cy2 = boardTop  + (to   / 8 + 0.5f) * cell;
-                      drawArrow(canvas, cx1, cy1, cx2, cy2);
+                      // Стрелка «вырастает» от начальной клетки
+                      float t = settings.animStyle == 0 ? 1f : appear;
+                      drawArrow(canvas, cx1, cy1, cx1 + (cx2 - cx1) * t, cy1 + (cy2 - cy1) * t,
+                          settings.animStyle == 2 ? (0.80f + 0.20f * pulse) : 1f);
                   }
               }
 
-              private void drawSquare(Canvas canvas, int idx, int fillColor, int borderColor) {
+              // ---------------------------------------------------------------- клетки
+
+              private void drawSquare(Canvas canvas, int idx, int color, float k) {
                   float left = boardLeft + (idx % 8) * cell;
                   float top  = boardTop  + (idx / 8) * cell;
-                  float r = cell * 0.10f;
-                  fill.setColor(fillColor);
-                  canvas.drawRoundRect(left, top, left + cell, top + cell, r, r, fill);
-
+                  float r  = cell * 0.10f;
                   float bw = Math.max(3f, cell * settings.borderWidthFrac);
-                  border.setColor(Settings.withAlpha(borderColor, Math.min(1f, settings.highlightAlpha + 0.3f)));
-                  border.setStrokeWidth(bw);
-                  float h = bw / 2f;
-                  canvas.drawRoundRect(left + h, top + h, left + cell - h, top + cell - h, r, r, border);
+                  float h  = bw / 2f;
+
+                  int fillC   = fade(Settings.withAlpha(color, settings.highlightAlpha), k);
+                  int borderC = fade(Settings.withAlpha(color, Math.min(1f, settings.highlightAlpha + 0.35f)), k);
+
+                  switch (settings.highlightStyle) {
+                      case 1: { // Рамка
+                          border.setStrokeWidth(bw * 1.5f);
+                          border.setColor(borderC);
+                          float hh = bw * 0.75f;
+                          canvas.drawRoundRect(left + hh, top + hh, left + cell - hh, top + cell - hh, r, r, border);
+                          break;
+                      }
+                      case 2: { // Уголки
+                          fill.setColor(fade(fillC, 0.45f));
+                          canvas.drawRoundRect(left, top, left + cell, top + cell, r, r, fill);
+                          float len = cell * 0.30f, m = bw;
+                          border.setStrokeWidth(bw * 1.6f);
+                          border.setStrokeCap(Paint.Cap.ROUND);
+                          border.setColor(borderC);
+                          float l = left + m, t = top + m, rr = left + cell - m, b = top + cell - m;
+                          canvas.drawLine(l, t, l + len, t, border);  canvas.drawLine(l, t, l, t + len, border);
+                          canvas.drawLine(rr, t, rr - len, t, border); canvas.drawLine(rr, t, rr, t + len, border);
+                          canvas.drawLine(l, b, l + len, b, border);  canvas.drawLine(l, b, l, b - len, border);
+                          canvas.drawLine(rr, b, rr - len, b, border); canvas.drawLine(rr, b, rr, b - len, border);
+                          border.setStrokeCap(Paint.Cap.BUTT);
+                          break;
+                      }
+                      case 3: { // Круг
+                          float cx = left + cell / 2f, cy = top + cell / 2f, rad = cell * 0.40f;
+                          fill.setColor(fillC);
+                          canvas.drawCircle(cx, cy, rad, fill);
+                          border.setStrokeWidth(bw);
+                          border.setColor(borderC);
+                          canvas.drawCircle(cx, cy, rad - h, border);
+                          break;
+                      }
+                      case 4: { // Сияние
+                          for (int i = 0; i < 3; i++) {
+                              border.setStrokeWidth(bw + cell * 0.13f * (3 - i));
+                              border.setColor(fade(Settings.withAlpha(color, 0.10f + 0.06f * i), k));
+                              canvas.drawRoundRect(left + h, top + h, left + cell - h, top + cell - h, r, r, border);
+                          }
+                          fill.setColor(fillC);
+                          canvas.drawRoundRect(left, top, left + cell, top + cell, r, r, fill);
+                          border.setStrokeWidth(bw);
+                          border.setColor(borderC);
+                          canvas.drawRoundRect(left + h, top + h, left + cell - h, top + cell - h, r, r, border);
+                          break;
+                      }
+                      default: { // Заливка с рамкой
+                          fill.setColor(fillC);
+                          canvas.drawRoundRect(left, top, left + cell, top + cell, r, r, fill);
+                          border.setStrokeWidth(bw);
+                          border.setColor(borderC);
+                          canvas.drawRoundRect(left + h, top + h, left + cell - h, top + cell - h, r, r, border);
+                      }
+                  }
               }
 
-              private void drawArrow(Canvas canvas, float x1, float y1, float x2, float y2) {
+              // ---------------------------------------------------------------- стрелка
+
+              private void drawArrow(Canvas canvas, float x1, float y1, float x2, float y2, float alphaMul) {
                   float dx = x2 - x1, dy = y2 - y1;
                   float len = (float) Math.sqrt(dx * dx + dy * dy);
-                  if (len < 2f) return;
+                  int style = settings.arrowStyle;   // 0 простая, 1 контур, 2 свечение, 3 градиент, 4 линия, 5 пунктир
+
+                  float arrowW = cell * settings.arrowWidthFrac * (style == 4 ? 0.5f : 1f);
+                  float tipR   = cell * settings.arrowTipFrac;
+                  if (len < tipR * 1.8f) return;
 
                   float ux = dx / len, uy = dy / len;
                   float px = -uy,     py = ux;
 
-                  float arrowW = cell * settings.arrowWidthFrac;
-                  float tipR   = cell * settings.arrowTipFrac;
-
-                  float startOffset = arrowW * 0.6f;
+                  float startOffset = style == 4 ? 0f : arrowW * 0.6f;
                   float sx1 = x1 + ux * startOffset, sy1 = y1 + uy * startOffset;
                   float sx2 = x2 - ux * tipR * 1.4f, sy2 = y2 - uy * tipR * 1.4f;
 
@@ -1139,29 +1542,50 @@ jobs:
                   tipPath.lineTo(sx2 - px * tipR * 0.9f, sy2 - py * tipR * 0.9f);
                   tipPath.close();
 
-                  int style = settings.arrowStyle;
+                  int main = fade(settings.arrowPaint(), alphaMul);
+
                   if (style == 2) {
-                      // Свечение: несколько расширяющихся полупрозрачных слоёв
                       float[] extra = {cell * 0.32f, cell * 0.21f, cell * 0.11f};
                       float[] alpha = {0.10f, 0.16f, 0.26f};
                       for (int i = 0; i < 3; i++) {
                           paintArrow(canvas, sx1, sy1, sx2, sy2, arrowW,
-                              Settings.withAlpha(settings.arrowColor, alpha[i]), extra[i]);
+                              fade(Settings.withAlpha(settings.arrowColor, alpha[i]), alphaMul), extra[i], false);
                       }
                   } else if (style == 1) {
-                      // Контур: тёмная обводка вокруг стрелки
                       paintArrow(canvas, sx1, sy1, sx2, sy2, arrowW,
-                          Settings.withAlpha(Color.BLACK, 0.55f), Math.max(4f, cell * 0.07f));
+                          fade(Settings.withAlpha(Color.BLACK, 0.55f), alphaMul),
+                          Math.max(4f, cell * 0.07f), false);
                   }
-                  paintArrow(canvas, sx1, sy1, sx2, sy2, arrowW, settings.arrowPaint(), 0f);
+
+                  if (style == 3) { // Градиент: от прозрачного у старта к насыщенному у острия
+                      int c0 = fade(settings.arrowPaint(), alphaMul * 0.15f);
+                      Shader grad = new LinearGradient(x1, y1, x2, y2, c0, main, Shader.TileMode.CLAMP);
+                      shaft.setShader(grad);
+                      tip.setShader(grad);
+                      paintArrow(canvas, sx1, sy1, sx2, sy2, arrowW, Color.WHITE, 0f, false);
+                      shaft.setShader(null);
+                      tip.setShader(null);
+                  } else {
+                      paintArrow(canvas, sx1, sy1, sx2, sy2, arrowW, main, 0f, style == 5);
+                  }
+
+                  if (style == 4) { // Линия: кружок на начальной клетке
+                      tip.setStyle(Paint.Style.FILL);
+                      tip.setStrokeWidth(0f);
+                      tip.setColor(main);
+                      canvas.drawCircle(x1, y1, cell * 0.075f, tip);
+                  }
               }
 
-              /** Рисует шахту и наконечник; extra > 0 расширяет фигуру (для контура и свечения). */
+              /** Шахта + наконечник; extra > 0 расширяет фигуру (контур, свечение). */
               private void paintArrow(Canvas canvas, float sx1, float sy1, float sx2, float sy2,
-                                      float arrowW, int color, float extra) {
+                                      float arrowW, int color, float extra, boolean dashed) {
                   shaft.setColor(color);
                   shaft.setStrokeWidth(arrowW + extra);
+                  shaft.setPathEffect(dashed
+                      ? new DashPathEffect(new float[]{arrowW * 1.7f, arrowW * 1.3f}, 0f) : null);
                   canvas.drawLine(sx1, sy1, sx2, sy2, shaft);
+                  shaft.setPathEffect(null);
 
                   tip.setColor(color);
                   if (extra > 0f) {
@@ -1193,6 +1617,7 @@ jobs:
           import android.graphics.PixelFormat;
           import android.graphics.Rect;
           import android.graphics.Typeface;
+          import android.graphics.drawable.ColorDrawable;
           import android.graphics.drawable.GradientDrawable;
           import android.hardware.display.DisplayManager;
           import android.hardware.display.VirtualDisplay;
@@ -1209,9 +1634,11 @@ jobs:
           import android.view.View;
           import android.view.WindowManager;
           import android.widget.Button;
+          import android.widget.FrameLayout;
           import android.widget.HorizontalScrollView;
           import android.widget.LinearLayout;
           import android.widget.ScrollView;
+          import android.widget.SeekBar;
           import android.widget.TextView;
           import android.widget.Toast;
 
@@ -1219,6 +1646,7 @@ jobs:
           import java.nio.ByteBuffer;
           import java.util.ArrayList;
           import java.util.Arrays;
+          import java.util.HashSet;
           import java.util.List;
           import java.util.Locale;
           import java.util.concurrent.atomic.AtomicBoolean;
@@ -1256,6 +1684,8 @@ jobs:
               private ScrollView    settingsScroll;
               private LinearLayout  btnRow;
               private LinearLayout  header;
+              private LinearLayout  statusBox;
+              private View          stripe;
               private Marks         marks;
               private MediaProjection   projection;
               private VirtualDisplay    display;
@@ -1267,25 +1697,32 @@ jobs:
 
               private static final int[] ARROW_COLORS = {
                   Color.rgb( 76, 175,  80), Color.rgb( 33, 150, 243), Color.rgb(244,  67,  54),
-                  Color.rgb(255, 152,   0), Color.rgb(233,  30,  99), Color.rgb(103,  58, 183),
+                  Color.rgb(255, 152,   0), Color.rgb(233,  30,  99), Color.rgb(156,  39, 176),
                   Color.rgb(  0, 188, 212), Color.rgb(255, 235,  59), Color.rgb(255, 255, 255),
+                  Color.rgb(139, 195,  74), Color.rgb(  0, 150, 136), Color.rgb( 63,  81, 181),
+                  Color.rgb(255, 112,  67), Color.rgb( 33,  33,  33),
               };
-              private static final int[] HI_FROM_COLORS = {
-                  Color.rgb(255, 193,   7), Color.rgb(255, 152,   0), Color.rgb(244,  67,  54),
-                  Color.rgb(  0, 188, 212), Color.rgb(103,  58, 183), Color.rgb(255, 255, 255),
-              };
-              private static final int[] HI_TO_COLORS = {
-                  Color.rgb( 76, 175,  80), Color.rgb( 33, 150, 243), Color.rgb(  0, 188, 212),
-                  Color.rgb(244,  67,  54), Color.rgb(103,  58, 183), Color.rgb(255, 255, 255),
-              };
+              private static final int[] HI_FROM_COLORS = ARROW_COLORS;
+              private static final int[] HI_TO_COLORS   = ARROW_COLORS;
               private static final float[] ALPHA_VALS   = {0.25f, 0.50f, 0.75f, 1.00f};
               private static final String[] ALPHA_NAMES = {"25%","50%","75%","100%"};
               private static final float[] ARROW_W_VALS = {0.07f, 0.12f, 0.17f, 0.23f};
               private static final String[] ARROW_W_N   = {"Тонкая","Средняя","Толстая","Жирная"};
               private static final float[] BORDER_W_VALS = {0.02f, 0.05f, 0.09f, 0.14f};
               private static final String[] BORDER_W_N   = {"Нет","Тонкая","Средняя","Толстая"};
-              private static final float[] ARROW_STYLE_VALS = {0f, 1f, 2f};
-              private static final String[] ARROW_STYLE_N   = {"Простая","Контур","Свечение"};
+              private static final float[] TIP_VALS = {0.12f, 0.18f, 0.25f};
+              private static final String[] TIP_N   = {"Малый","Средний","Большой"};
+              private static final String[] HI_STYLE_N = {"Заливка","Рамка","Уголки","Круг","Свечение"};
+              private static final String[] ANIM_N     = {"Нет","Рисование","Пульс"};
+              private static final int[] PANEL_COLORS = {
+                  0xFF23262A, 0xFF16181B, 0xFF0B2A3C, 0xFF14231B, 0xFF2B1620,
+                  0xFF0D0221, 0xFF1A1710, 0xFFF4F6F8, 0xFFFFF1F4, 0xFFF1EEFB};
+              private static final int[] ACCENT_COLORS = {
+                  0xFF3FA34D, 0xFF2F7DF6, 0xFF9D4EDD, 0xFFFF6B4A, 0xFFE8537A,
+                  0xFFD4A537, 0xFF0597A7, 0xFF6B7785, 0xFFE53935, 0xFF26A69A};
+              private static final String[] ARROW_STYLE_N   = {"Простая","Контур","Свечение","Градиент","Линия","Пунктир"};
+              private static final float[] CORNER_SCALE = {0.45f, 1f, 1.6f};
+              private final HashSet<String> openPickers = new HashSet<>();
 
               // ==================================================================
 
@@ -1393,16 +1830,26 @@ jobs:
                   fillHeader();
                   panel.addView(header);
 
+                  statusBox = new LinearLayout(this);
+                  statusBox.setOrientation(LinearLayout.HORIZONTAL);
+                  stripe = new View(this);
+                  LinearLayout.LayoutParams stl = new LinearLayout.LayoutParams(dp(4),
+                      LinearLayout.LayoutParams.MATCH_PARENT);
+                  stl.setMargins(dp(10), dp(10), 0, dp(10));
+                  statusBox.addView(stripe, stl);
+
                   status = new TextView(this);
                   status.setTextSize(14f);
                   status.setLineSpacing(0f, 1.15f);
-                  status.setPadding(dp(14), dp(12), dp(14), dp(12));
+                  status.setPadding(dp(12), dp(12), dp(14), dp(12));
                   status.setText("Открой начальную позицию и нажми «Калибровка»");
+                  statusBox.addView(status, new LinearLayout.LayoutParams(
+                      0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
                   styleStatus();
                   LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                       LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                   slp.setMargins(0, dp(8), 0, dp(10));
-                  panel.addView(status, slp);
+                  panel.addView(statusBox, slp);
 
                   btnRow = new LinearLayout(this);
                   buildButtons();
@@ -1451,15 +1898,8 @@ jobs:
               private GradientDrawable round(int color, float radiusDp) {
                   GradientDrawable g = new GradientDrawable();
                   g.setColor(color);
-                  g.setCornerRadius(dp(radiusDp));
+                  g.setCornerRadius(dp(radiusDp * CORNER_SCALE[settings.corners]));
                   return g;
-              }
-
-              private static int mix(int a, int b, float t) {
-                  return Color.rgb(
-                      Math.round(Color.red(a)   * (1 - t) + Color.red(b)   * t),
-                      Math.round(Color.green(a) * (1 - t) + Color.green(b) * t),
-                      Math.round(Color.blue(a)  * (1 - t) + Color.blue(b)  * t));
               }
 
               private void pressFx(View target) {
@@ -1505,7 +1945,8 @@ jobs:
 
               private void styleStatus() {
                   status.setTextColor(settings.textColor);
-                  status.setBackground(round(Settings.withAlpha(settings.chipColor, 0.9f), 14));
+                  statusBox.setBackground(round(Settings.withAlpha(settings.chipColor, 0.9f), 14));
+                  stripe.setBackground(round(settings.accent, 2));
               }
 
               /** style: 0 — спокойная, 1 — с рамкой, 2 — заливка акцентом. */
@@ -1520,7 +1961,7 @@ jobs:
                       : (style == 1 ? Color.TRANSPARENT : settings.accent), 14);
                   if (style == 1) g.setStroke(dp(2), settings.accent);
                   b.setBackground(g);
-                  b.setTextColor(style == 2 ? Color.WHITE : settings.textColor);
+                  b.setTextColor(style == 2 ? settings.onAccent() : settings.textColor);
                   b.setOnClickListener(v -> action.run());
                   pressFx(b);
                   LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), weight);
@@ -1571,10 +2012,10 @@ jobs:
                       boolean sel = i == selected;
                       TextView t = new TextView(this);
                       t.setText(names[i]);
-                      t.setTextSize(11f);
+                      t.setTextSize(names.length > 4 ? 10f : 11f);
                       t.setGravity(Gravity.CENTER);
                       t.setSingleLine(true);
-                      t.setTextColor(sel ? Color.WHITE : Settings.withAlpha(settings.textColor, 0.85f));
+                      t.setTextColor(sel ? settings.onAccent() : Settings.withAlpha(settings.textColor, 0.85f));
                       if (sel) {
                           t.setTypeface(Typeface.DEFAULT_BOLD);
                           t.setBackground(round(settings.accent, 9));
@@ -1622,12 +2063,132 @@ jobs:
                       lp.setMargins(dp(3), dp(2), dp(3), dp(2));
                       line.addView(dot, lp);
                   }
+
+                  // «Свой цвет»: радужный круг открывает ползунки оттенка, насыщенности и яркости
+                  final boolean open = openPickers.contains(label);
+                  View rainbow = new View(this);
+                  GradientDrawable rg = new GradientDrawable();
+                  rg.setShape(GradientDrawable.OVAL);
+                  rg.setGradientType(GradientDrawable.SWEEP_GRADIENT);
+                  rg.setColors(new int[]{0xFFFF0000, 0xFFFFFF00, 0xFF00FF00, 0xFF00FFFF,
+                      0xFF0000FF, 0xFFFF00FF, 0xFFFF0000});
+                  rg.setStroke(dp(open ? 3 : 1),
+                      open ? settings.textColor : Settings.withAlpha(settings.textColor, 0.25f));
+                  rainbow.setBackground(rg);
+                  rainbow.setOnClickListener(vv -> {
+                      if (openPickers.contains(label)) openPickers.remove(label);
+                      else openPickers.add(label);
+                      rebuildSettings();
+                  });
+                  LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(30), dp(30));
+                  rlp.setMargins(dp(8), dp(2), dp(3), dp(2));
+                  line.addView(rainbow, rlp);
+
                   HorizontalScrollView hsv = new HorizontalScrollView(this);
                   hsv.setHorizontalScrollBarEnabled(false);
                   hsv.addView(line);
                   box.addView(hsv);
+
+                  if (open) addPicker(box, current, setter);
               }
 
+              private void addPicker(LinearLayout box, int current, IntConsumer setter) {
+                  final float[] hsv = new float[3];
+                  Color.colorToHSV(current, hsv);
+
+                  int[] hueColors = new int[7];
+                  for (int i = 0; i < 7; i++) hueColors[i] = Color.HSVToColor(new float[]{i * 60f % 360f, 1f, 1f});
+                  int[] satColors = {
+                      Color.HSVToColor(new float[]{hsv[0], 0f, Math.max(hsv[2], 0.3f)}),
+                      Color.HSVToColor(new float[]{hsv[0], 1f, Math.max(hsv[2], 0.3f)})};
+                  int[] valColors = {
+                      Color.HSVToColor(new float[]{hsv[0], hsv[1], 0f}),
+                      Color.HSVToColor(new float[]{hsv[0], hsv[1], 1f})};
+
+                  LinearLayout card = new LinearLayout(this);
+                  card.setOrientation(LinearLayout.VERTICAL);
+                  card.setPadding(dp(10), dp(6), dp(10), dp(8));
+                  card.setBackground(round(Settings.withAlpha(settings.chipColor, 0.8f), 14));
+                  LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  clp.setMargins(0, dp(6), 0, 0);
+
+                  pickerSlider(card, "Оттенок", 360, Math.round(hsv[0]), hueColors, p -> {
+                      hsv[0] = p % 360;
+                      if (hsv[1] < 0.15f) hsv[1] = 0.85f;
+                      if (hsv[2] < 0.15f) hsv[2] = 0.9f;
+                      setter.accept(Color.HSVToColor(hsv));
+                  });
+                  pickerSlider(card, "Насыщенность", 100, Math.round(hsv[1] * 100), satColors, p -> {
+                      hsv[1] = p / 100f;
+                      setter.accept(Color.HSVToColor(hsv));
+                  });
+                  pickerSlider(card, "Яркость", 100, Math.round(hsv[2] * 100), valColors, p -> {
+                      hsv[2] = Math.max(0.05f, p / 100f);
+                      setter.accept(Color.HSVToColor(hsv));
+                  });
+                  box.addView(card, clp);
+              }
+
+              private void pickerSlider(LinearLayout parent, String name, int max, int progress,
+                                        int[] trackColors, IntConsumer onChange) {
+                  TextView l = new TextView(this);
+                  l.setText(name);
+                  l.setTextSize(10f);
+                  l.setTextColor(Settings.withAlpha(settings.textColor, 0.65f));
+                  l.setPadding(dp(2), dp(4), 0, 0);
+                  parent.addView(l);
+
+                  FrameLayout fl = new FrameLayout(this);
+                  View track = new View(this);
+                  GradientDrawable tg = new GradientDrawable(
+                      GradientDrawable.Orientation.LEFT_RIGHT, trackColors);
+                  tg.setCornerRadius(dp(8));
+                  track.setBackground(tg);
+                  FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(
+                      FrameLayout.LayoutParams.MATCH_PARENT, dp(14));
+                  tlp.gravity = Gravity.CENTER_VERTICAL;
+                  tlp.setMargins(dp(8), 0, dp(8), 0);
+                  fl.addView(track, tlp);
+
+                  SeekBar sb = new SeekBar(this);
+                  sb.setMax(max);
+                  sb.setProgress(progress);
+                  sb.setProgressDrawable(new ColorDrawable(Color.TRANSPARENT));
+                  GradientDrawable th = new GradientDrawable();
+                  th.setShape(GradientDrawable.OVAL);
+                  th.setColor(Color.WHITE);
+                  th.setStroke(dp(2), 0x66000000);
+                  th.setSize(dp(22), dp(22));
+                  sb.setThumb(th);
+                  sb.setPadding(dp(11), 0, dp(11), 0);
+                  sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                      @Override public void onProgressChanged(SeekBar bar, int p, boolean fromUser) {
+                          if (fromUser) onChange.accept(p);
+                      }
+                      @Override public void onStartTrackingTouch(SeekBar bar) {}
+                      @Override public void onStopTrackingTouch(SeekBar bar) {
+                          settings.save(CoachService.this);
+                          rebuildSettings();
+                      }
+                  });
+                  fl.addView(sb, new FrameLayout.LayoutParams(
+                      FrameLayout.LayoutParams.MATCH_PARENT, dp(28)));
+                  parent.addView(fl);
+              }
+
+              private View dot(int color, int sizeDp, int ringColor) {
+                  View d = new View(this);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setShape(GradientDrawable.OVAL);
+                  g.setColor(color);
+                  g.setStroke(dp(1), ringColor);
+                  d.setBackground(g);
+                  d.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+                  return d;
+              }
+
+              /** Карточки тем с мини-превью: фон панели, акцент, цвет стрелки и название. */
               private void addThemeRow(LinearLayout parent) {
                   LinearLayout box = new LinearLayout(this);
                   box.setPadding(0, 0, 0, dp(6));
@@ -1635,24 +2196,41 @@ jobs:
                   for (int i = 0; i < Settings.THEME_NAMES.length; i++) {
                       final int idx = i;
                       boolean sel = settings.theme == i;
-                      TextView b = new TextView(this);
-                      b.setText(Settings.THEME_NAMES[i]);
-                      b.setTextSize(11f);
-                      b.setTypeface(Typeface.DEFAULT_BOLD);
-                      b.setGravity(Gravity.CENTER);
-                      b.setTextColor(Color.WHITE);
-                      GradientDrawable g = round(Settings.themeAccent(i), 17);
-                      if (sel) g.setStroke(dp(2), settings.textColor);
-                      b.setBackground(g);
-                      b.setPadding(dp(14), 0, dp(14), 0);
-                      b.setOnClickListener(vv -> {
+                      int bg = Settings.themeBg(i);
+                      int fg = Settings.textFor(bg);
+
+                      LinearLayout card = new LinearLayout(this);
+                      card.setOrientation(LinearLayout.VERTICAL);
+                      card.setPadding(dp(10), dp(10), dp(10), dp(8));
+                      GradientDrawable g = round(bg, 14);
+                      g.setStroke(dp(sel ? 3 : 1),
+                          sel ? Settings.themeAccent(i) : Settings.withAlpha(fg, 0.22f));
+                      card.setBackground(g);
+
+                      LinearLayout dots = new LinearLayout(this);
+                      dots.setGravity(Gravity.CENTER_VERTICAL);
+                      dots.addView(dot(Settings.themeAccent(i), 18, Settings.withAlpha(fg, 0.25f)));
+                      View arrow = dot(Settings.themeArrow(i), 12, Settings.withAlpha(fg, 0.25f));
+                      ((LinearLayout.LayoutParams) arrow.getLayoutParams()).setMargins(dp(6), 0, 0, 0);
+                      dots.addView(arrow);
+                      card.addView(dots);
+
+                      TextView name = new TextView(this);
+                      name.setText(Settings.THEME_NAMES[i]);
+                      name.setTextSize(11f);
+                      name.setTypeface(Typeface.DEFAULT_BOLD);
+                      name.setTextColor(fg);
+                      name.setPadding(0, dp(8), 0, 0);
+                      card.addView(name);
+
+                      card.setOnClickListener(vv -> {
                           settings.applyTheme(idx); settings.save(this);
                           applySettings(); rebuildSettings();
                       });
-                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.WRAP_CONTENT, dp(34));
-                      lp.setMargins(dp(3), dp(2), dp(3), dp(2));
-                      line.addView(b, lp);
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(96),
+                          LinearLayout.LayoutParams.WRAP_CONTENT);
+                      lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+                      line.addView(card, lp);
                   }
                   HorizontalScrollView hsv = new HorizontalScrollView(this);
                   hsv.setHorizontalScrollBarEnabled(false);
@@ -1669,19 +2247,39 @@ jobs:
                   section(v, "ТЕМА");
                   addThemeRow(v);
 
+                  section(v, "СВОИ ЦВЕТА");
+                  addColorRow(v, "Фон панели", PANEL_COLORS, settings.panelBg,
+                      c -> { settings.panelBg = c; settings.theme = -1; settings.derive(); applySettings(); });
+                  addColorRow(v, "Акцент (кнопки и выделение)", ACCENT_COLORS, settings.accent,
+                      c -> { settings.accent = c; settings.theme = -1; settings.derive(); applySettings(); });
+
+                  section(v, "ДИЗАЙН ПАНЕЛИ");
+                  addSegRow(v, "Стиль панели", new String[]{"Стекло", "Плоская", "Контур", "Акцент"},
+                      settings.panelStyle, i -> { settings.panelStyle = i; applySettings(); });
+                  addSegRow(v, "Углы", new String[]{"Острые", "Мягкие", "Круглые"},
+                      settings.corners, i -> { settings.corners = i; applySettings(); });
+                  addValueRow(v, "Прозрачность панели", ALPHA_NAMES, ALPHA_VALS, settings.panelAlpha,
+                      a -> { settings.panelAlpha = a; applySettings(); });
+
                   section(v, "СТРЕЛКА");
-                  addSegRow(v, "Стиль", ARROW_STYLE_N, settings.arrowStyle,
+                  addSegRow(v, "Стиль стрелки", ARROW_STYLE_N, settings.arrowStyle,
                       i -> { settings.arrowStyle = i; applySettings(); });
-                  addColorRow(v, "Цвет", ARROW_COLORS, settings.arrowColor,
+                  addColorRow(v, "Цвет стрелки", ARROW_COLORS, settings.arrowColor,
                       c -> { settings.arrowColor = c; applySettings(); });
                   addValueRow(v, "Прозрачность", ALPHA_NAMES, ALPHA_VALS, settings.arrowAlpha,
                       a -> { settings.arrowAlpha = a; applySettings(); });
                   addValueRow(v, "Толщина", ARROW_W_N, ARROW_W_VALS, settings.arrowWidthFrac,
                       w -> { settings.arrowWidthFrac = w; applySettings(); });
+                  addValueRow(v, "Наконечник", TIP_N, TIP_VALS, settings.arrowTipFrac,
+                      w -> { settings.arrowTipFrac = w; applySettings(); });
 
                   section(v, "ПОДСВЕТКА КЛЕТОК");
                   addSegRow(v, "Показывать", new String[]{"Вкл", "Выкл"}, settings.showHighlight ? 0 : 1,
                       i -> { settings.showHighlight = (i == 0); applySettings(); });
+                  addSegRow(v, "Стиль подсветки", HI_STYLE_N, settings.highlightStyle,
+                      i -> { settings.highlightStyle = i; applySettings(); });
+                  addSegRow(v, "Анимация подсказки", ANIM_N, settings.animStyle,
+                      i -> { settings.animStyle = i; applySettings(); });
                   addColorRow(v, "Цвет старта", HI_FROM_COLORS, settings.fromColor,
                       c -> { settings.fromColor = c; applySettings(); });
                   addColorRow(v, "Цвет финиша", HI_TO_COLORS, settings.toColor,
@@ -1691,19 +2289,30 @@ jobs:
                   addValueRow(v, "Рамка", BORDER_W_N, BORDER_W_VALS, settings.borderWidthFrac,
                       w -> { settings.borderWidthFrac = w; applySettings(); });
 
-                  section(v, "ПАНЕЛЬ");
-                  addValueRow(v, "Прозрачность", ALPHA_NAMES, ALPHA_VALS, settings.panelAlpha,
-                      a -> { settings.panelAlpha = a; applySettings(); });
+                  LinearLayout example = new LinearLayout(this);
+                  example.setPadding(0, dp(12), 0, dp(4));
+                  actionBtn(example, "Показать пример на доске", this::showExample, 1f, 1);
+                  v.addView(example);
 
                   LinearLayout btns = new LinearLayout(this);
-                  btns.setPadding(0, dp(10), 0, dp(4));
+                  btns.setPadding(0, dp(6), 0, dp(4));
                   actionBtn(btns, "Сбросить", () -> {
                       settings.reset(); settings.save(this);
+                      openPickers.clear();
                       applySettings(); rebuildSettings();
                   }, 1f, 0);
                   actionBtn(btns, "Готово", this::hideSettings, 1f, 2);
                   v.addView(btns);
                   return v;
+              }
+
+              /** Рисует пример хода (e2–e4) на откалиброванной доске, чтобы оценить оформление. */
+              private void showExample() {
+                  if (vision == null) {
+                      say("Чтобы увидеть пример, сначала нажми «Калибровка» на начальной позиции.");
+                      return;
+                  }
+                  showMarks(52, 36);
               }
 
               private void toggleSettings() {
@@ -1734,16 +2343,36 @@ jobs:
 
               private void applyPanelBg() {
                   if (panel == null) return;
-                  int a = Math.round(settings.panelAlpha * 255);
-                  int top = mix(settings.panelBg, Color.WHITE, 0.07f);
-                  int[] colors = {
-                      Color.argb(a, Color.red(top), Color.green(top), Color.blue(top)),
-                      Color.argb(a, Color.red(settings.panelBg), Color.green(settings.panelBg),
-                          Color.blue(settings.panelBg))
-                  };
-                  GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, colors);
-                  g.setCornerRadius(dp(22));
-                  g.setStroke(dp(1), Settings.withAlpha(settings.textColor, 0.14f));
+                  float a = settings.panelAlpha;
+                  int bg = settings.panelBg;
+                  GradientDrawable g;
+                  switch (settings.panelStyle) {
+                      case 1: { // Плоская
+                          g = new GradientDrawable();
+                          g.setColor(Settings.withAlpha(bg, a));
+                          break;
+                      }
+                      case 2: { // Контур
+                          g = new GradientDrawable();
+                          g.setColor(Settings.withAlpha(bg, a * 0.62f));
+                          g.setStroke(dp(2), Settings.withAlpha(settings.accent, 0.95f));
+                          break;
+                      }
+                      case 3: { // Акцент
+                          int top = Settings.mix(bg, settings.accent, 0.30f);
+                          g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{
+                              Settings.withAlpha(top, a), Settings.withAlpha(bg, a)});
+                          g.setStroke(dp(1), Settings.withAlpha(settings.accent, 0.55f));
+                          break;
+                      }
+                      default: { // Стекло
+                          int top = Settings.mix(bg, Color.WHITE, 0.07f);
+                          g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{
+                              Settings.withAlpha(top, a), Settings.withAlpha(bg, a)});
+                          g.setStroke(dp(1), Settings.withAlpha(settings.textColor, 0.14f));
+                      }
+                  }
+                  g.setCornerRadius(dp(22 * CORNER_SCALE[settings.corners]));
                   panel.setBackground(g);
               }
 
