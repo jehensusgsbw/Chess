@@ -115,7 +115,7 @@ jobs:
                   android:label="Шахматный тренер"
                   android:allowBackup="false"
                   android:supportsRtl="true"
-                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  android:theme="@android:style/Theme.Material.NoActionBar">
 
                   <activity
                       android:name=".MainActivity"
@@ -143,14 +143,18 @@ jobs:
           import android.app.Activity;
           import android.content.Intent;
           import android.content.pm.PackageManager;
+          import android.graphics.Color;
           import android.graphics.Insets;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
           import android.media.projection.MediaProjectionManager;
           import android.net.Uri;
           import android.os.Build;
           import android.os.Bundle;
           import android.provider.Settings;
+          import android.view.Gravity;
+          import android.view.View;
           import android.view.WindowInsets;
-          import android.widget.Button;
           import android.widget.LinearLayout;
           import android.widget.ScrollView;
           import android.widget.TextView;
@@ -159,40 +163,114 @@ jobs:
           public class MainActivity extends Activity {
               private static final int CAPTURE = 100;
 
+              private static final int BG     = 0xFF15171A;
+              private static final int CARD   = 0xFF20242A;
+              private static final int ACCENT = 0xFF3FA34D;
+              private static final int TEXT   = 0xFFF2F4F7;
+              private static final int MUTED  = 0xFF9AA4AF;
+
+              private int dp(float v) {
+                  return Math.round(v * getResources().getDisplayMetrics().density);
+              }
+
+              private GradientDrawable round(int color, float radiusDp) {
+                  GradientDrawable g = new GradientDrawable();
+                  g.setColor(color);
+                  g.setCornerRadius(dp(radiusDp));
+                  return g;
+              }
+
+              private TextView label(String text, float sp, int color, boolean bold) {
+                  TextView t = new TextView(this);
+                  t.setText(text);
+                  t.setTextSize(sp);
+                  t.setTextColor(color);
+                  if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+                  return t;
+              }
+
+              private void addCard(LinearLayout root, String number, String title, String body) {
+                  LinearLayout card = new LinearLayout(this);
+                  card.setOrientation(LinearLayout.HORIZONTAL);
+                  card.setBackground(round(CARD, 18));
+                  card.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+                  TextView num = label(number, 15, Color.WHITE, true);
+                  num.setGravity(Gravity.CENTER);
+                  GradientDrawable circle = new GradientDrawable();
+                  circle.setShape(GradientDrawable.OVAL);
+                  circle.setColor(ACCENT);
+                  num.setBackground(circle);
+                  LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(dp(30), dp(30));
+                  nlp.setMargins(0, 0, dp(14), 0);
+                  card.addView(num, nlp);
+
+                  LinearLayout texts = new LinearLayout(this);
+                  texts.setOrientation(LinearLayout.VERTICAL);
+                  texts.addView(label(title, 15, TEXT, true));
+                  TextView b = label(body, 13, MUTED, false);
+                  b.setLineSpacing(0f, 1.15f);
+                  b.setPadding(0, dp(3), 0, 0);
+                  texts.addView(b);
+                  card.addView(texts, new LinearLayout.LayoutParams(0,
+                      LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  lp.setMargins(0, 0, 0, dp(10));
+                  root.addView(card, lp);
+              }
+
+              private TextView bigButton(String text, boolean filled) {
+                  TextView b = label(text, 16, filled ? Color.WHITE : TEXT, true);
+                  b.setGravity(Gravity.CENTER);
+                  GradientDrawable g = round(filled ? ACCENT : Color.TRANSPARENT, 16);
+                  if (!filled) g.setStroke(dp(2), 0xFF3A4048);
+                  b.setBackground(g);
+                  b.setClickable(true);
+                  b.setOnTouchListener((v, e) -> {
+                      int a = e.getAction();
+                      if (a == android.view.MotionEvent.ACTION_DOWN) v.setAlpha(0.7f);
+                      else if (a == android.view.MotionEvent.ACTION_UP
+                          || a == android.view.MotionEvent.ACTION_CANCEL) v.setAlpha(1f);
+                      return false;
+                  });
+                  return b;
+              }
+
               @Override protected void onCreate(Bundle state) {
                   super.onCreate(state);
-                  int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+                  int pad = dp(20);
 
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
-                  root.setPadding(pad, pad, pad, pad);
+                  root.setPadding(pad, dp(24), pad, pad);
 
-                  TextView text = new TextView(this);
-                  text.setTextSize(17);
-                  text.setText(
-                      "Шахматный тренер\n\n"
-                      + "Как пользоваться:\n"
-                      + "1. Нажми «Включить помощника» и дай разрешения: поверх других "
-                      + "окон и захват ВСЕГО экрана.\n"
-                      + "2. Открой партию с ботом: доска целиком на экране, любая сторона снизу.\n"
-                      + "3. Пока на доске начальная позиция (все 32 фигуры, ничего не выбрано), "
-                      + "нажми «Калибровка».\n"
-                      + "4. Думай сам. Если застрял — «Подсказка» покажет фигуру, "
-                      + "«Ответ» — полный ход и оценку.\n"
-                      + "5. После твоего хода и ответа бота нажми «Подсказка»: "
-                      + "приложение оценит твой прошлый ход и покажет, что было лучше.\n\n"
-                      + "Перед нажатием кнопок сними выделение с фигуры (точки возможных ходов "
-                      + "мешают распознаванию) и дождись конца анимации.\n"
-                      + "Панель можно двигать за текст. Не меняй тему, масштаб и размер "
-                      + "доски. Всё считается на телефоне, интернет не нужен.\n\n"
-                      + "Лучше всего учиться так: сначала выбери ход сам, потом проверь "
-                      + "себя подсказкой. Только для тренировки и игры с ботом.\n\n"
-                      + "Движок: Stockfish 10, GPLv3. Исходники и лицензия — в архиве сборки.\n");
-                  root.addView(text);
+                  root.addView(label("♞  Шахматный тренер", 26, TEXT, true));
+                  TextView sub = label("Подсказки и разбор ходов для тренировки с ботом. "
+                      + "Всё считается на телефоне, интернет не нужен.", 14, MUTED, false);
+                  sub.setLineSpacing(0f, 1.15f);
+                  sub.setPadding(0, dp(6), 0, dp(20));
+                  root.addView(sub);
 
-                  Button start = new Button(this);
-                  start.setText("Включить помощника");
-                  root.addView(start);
+                  addCard(root, "1", "Включи помощника",
+                      "Разреши показ поверх окон и захват всего экрана.");
+                  addCard(root, "2", "Открой партию с ботом",
+                      "Доска целиком на экране, начальная позиция, ничего не выбрано.");
+                  addCard(root, "3", "Нажми «Калибровка»",
+                      "Приложение запомнит доску и фигуры. Подходит любая сторона и размер доски.");
+                  addCard(root, "4", "Думай сам",
+                      "«Подсказка» покажет фигуру, «Ответ» — полный ход и оценку.");
+                  addCard(root, "5", "Проверь себя",
+                      "После хода и ответа бота нажми «Подсказка»: приложение оценит твой прошлый ход.");
+
+                  TextView tip = label("Перед нажатием кнопок сними выделение с фигуры и дождись "
+                      + "конца анимации. Панель двигается за заголовок.", 12, MUTED, false);
+                  tip.setLineSpacing(0f, 1.15f);
+                  tip.setPadding(dp(4), dp(4), dp(4), dp(18));
+                  root.addView(tip);
+
+                  TextView start = bigButton("Включить помощника", true);
                   start.setOnClickListener(v -> {
                       if (!Settings.canDrawOverlays(this)) {
                           startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -207,13 +285,25 @@ jobs:
                           getSystemService(MediaProjectionManager.class);
                       startActivityForResult(manager.createScreenCaptureIntent(), CAPTURE);
                   });
+                  LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, dp(54));
+                  blp.setMargins(0, 0, 0, dp(10));
+                  root.addView(start, blp);
 
-                  Button stop = new Button(this);
-                  stop.setText("Остановить");
+                  TextView stop = bigButton("Остановить", false);
                   stop.setOnClickListener(v -> stopService(new Intent(this, CoachService.class)));
-                  root.addView(stop);
+                  root.addView(stop, new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, dp(54)));
+
+                  TextView legal = label("Только для тренировки и игры с ботом.\n"
+                      + "Движок: Stockfish 10, GPLv3. Исходники и лицензия — в архиве сборки.",
+                      11, MUTED, false);
+                  legal.setLineSpacing(0f, 1.15f);
+                  legal.setPadding(dp(4), dp(20), dp(4), 0);
+                  root.addView(legal);
 
                   ScrollView scroll = new ScrollView(this);
+                  scroll.setBackgroundColor(BG);
                   scroll.addView(root);
                   scroll.setOnApplyWindowInsetsListener((v, insets) -> {
                       Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
@@ -1102,6 +1192,7 @@ jobs:
           import android.graphics.Color;
           import android.graphics.PixelFormat;
           import android.graphics.Rect;
+          import android.graphics.Typeface;
           import android.graphics.drawable.GradientDrawable;
           import android.hardware.display.DisplayManager;
           import android.hardware.display.VirtualDisplay;
@@ -1164,6 +1255,7 @@ jobs:
               private LinearLayout  settingsView;
               private ScrollView    settingsScroll;
               private LinearLayout  btnRow;
+              private LinearLayout  header;
               private Marks         marks;
               private MediaProjection   projection;
               private VirtualDisplay    display;
@@ -1189,7 +1281,7 @@ jobs:
               private static final float[] ALPHA_VALS   = {0.25f, 0.50f, 0.75f, 1.00f};
               private static final String[] ALPHA_NAMES = {"25%","50%","75%","100%"};
               private static final float[] ARROW_W_VALS = {0.07f, 0.12f, 0.17f, 0.23f};
-              private static final String[] ARROW_W_N   = {"Тонкая","Средняя","Толстая","Очень"};
+              private static final String[] ARROW_W_N   = {"Тонкая","Средняя","Толстая","Жирная"};
               private static final float[] BORDER_W_VALS = {0.02f, 0.05f, 0.09f, 0.14f};
               private static final String[] BORDER_W_N   = {"Нет","Тонкая","Средняя","Толстая"};
               private static final float[] ARROW_STYLE_VALS = {0f, 1f, 2f};
@@ -1291,16 +1383,26 @@ jobs:
 
                   panel = new LinearLayout(this);
                   panel.setOrientation(LinearLayout.VERTICAL);
-                  panel.setPadding(dp(10), dp(8), dp(10), dp(8));
+                  panel.setPadding(dp(14), dp(10), dp(14), dp(14));
                   applyPanelBg();
 
+                  header = new LinearLayout(this);
+                  header.setOrientation(LinearLayout.HORIZONTAL);
+                  header.setGravity(Gravity.CENTER_VERTICAL);
+                  header.setPadding(dp(2), dp(2), 0, dp(2));
+                  fillHeader();
+                  panel.addView(header);
+
                   status = new TextView(this);
-                  status.setTextColor(settings.textColor);
-                  status.setTextSize(13f);
-                  status.setLineSpacing(0f, 1.1f);
-                  status.setPadding(dp(4), dp(2), dp(4), dp(6));
+                  status.setTextSize(14f);
+                  status.setLineSpacing(0f, 1.15f);
+                  status.setPadding(dp(14), dp(12), dp(14), dp(12));
                   status.setText("Открой начальную позицию и нажми «Калибровка»");
-                  panel.addView(status);
+                  styleStatus();
+                  LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  slp.setMargins(0, dp(8), 0, dp(10));
+                  panel.addView(status, slp);
 
                   btnRow = new LinearLayout(this);
                   buildButtons();
@@ -1308,23 +1410,25 @@ jobs:
 
                   settingsView = buildSettingsView();
                   settingsScroll = new ScrollView(this);
+                  settingsScroll.setVerticalScrollBarEnabled(false);
                   settingsScroll.addView(settingsView);
                   settingsScroll.setVisibility(View.GONE);
                   panel.addView(settingsScroll, new LinearLayout.LayoutParams(
-                      LinearLayout.LayoutParams.MATCH_PARENT, Math.min(dp(300), height / 2)));
+                      LinearLayout.LayoutParams.MATCH_PARENT, Math.min(dp(320), height / 2)));
 
                   panelParams = new WindowManager.LayoutParams(
-                      Math.min(dp(400), width - dp(10)),
+                      Math.min(dp(380), width - dp(16)),
                       WindowManager.LayoutParams.WRAP_CONTENT,
                       WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                           | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                       PixelFormat.TRANSLUCENT);
                   panelParams.gravity = Gravity.TOP | Gravity.LEFT;
-                  panelParams.x = dp(6);
-                  panelParams.y = Math.max(dp(60), height - dp(220));
+                  panelParams.x = dp(8);
+                  panelParams.y = Math.max(dp(60), height - dp(280));
 
-                  status.setOnTouchListener(new View.OnTouchListener() {
+                  // Панель двигается за заголовок
+                  header.setOnTouchListener(new View.OnTouchListener() {
                       int sx, sy; float tx, ty;
                       @Override public boolean onTouch(View v, MotionEvent e) {
                           if (e.getAction() == MotionEvent.ACTION_DOWN) {
@@ -1342,6 +1446,8 @@ jobs:
                   windows.addView(panel, panelParams);
               }
 
+              // ================================================================== Оформление
+
               private GradientDrawable round(int color, float radiusDp) {
                   GradientDrawable g = new GradientDrawable();
                   g.setColor(color);
@@ -1349,221 +1455,255 @@ jobs:
                   return g;
               }
 
+              private static int mix(int a, int b, float t) {
+                  return Color.rgb(
+                      Math.round(Color.red(a)   * (1 - t) + Color.red(b)   * t),
+                      Math.round(Color.green(a) * (1 - t) + Color.green(b) * t),
+                      Math.round(Color.blue(a)  * (1 - t) + Color.blue(b)  * t));
+              }
+
+              private void pressFx(View target) {
+                  target.setOnTouchListener((vv, e) -> {
+                      int a = e.getAction();
+                      if (a == MotionEvent.ACTION_DOWN) vv.setAlpha(0.65f);
+                      else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) vv.setAlpha(1f);
+                      return false;
+                  });
+              }
+
+              private void fillHeader() {
+                  header.removeAllViews();
+                  TextView title = new TextView(this);
+                  title.setText("♞  Шахматный тренер");
+                  title.setTextSize(13f);
+                  title.setTypeface(Typeface.DEFAULT_BOLD);
+                  title.setLetterSpacing(0.03f);
+                  title.setTextColor(Settings.withAlpha(settings.textColor, 0.92f));
+                  header.addView(title, new LinearLayout.LayoutParams(
+                      0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                  header.addView(iconBtn("⚙", this::toggleSettings));
+                  header.addView(iconBtn("✕", this::stopSelf));
+              }
+
+              private TextView iconBtn(String glyph, Runnable action) {
+                  TextView t = new TextView(this);
+                  t.setText(glyph);
+                  t.setGravity(Gravity.CENTER);
+                  t.setTextSize(15f);
+                  t.setTextColor(settings.textColor);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setShape(GradientDrawable.OVAL);
+                  g.setColor(Settings.withAlpha(settings.textColor, 0.12f));
+                  t.setBackground(g);
+                  t.setOnClickListener(v -> action.run());
+                  pressFx(t);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
+                  lp.setMargins(dp(8), 0, 0, 0);
+                  t.setLayoutParams(lp);
+                  return t;
+              }
+
+              private void styleStatus() {
+                  status.setTextColor(settings.textColor);
+                  status.setBackground(round(Settings.withAlpha(settings.chipColor, 0.9f), 14));
+              }
+
+              /** style: 0 — спокойная, 1 — с рамкой, 2 — заливка акцентом. */
+              private void actionBtn(LinearLayout row, String label, Runnable action, float weight, int style) {
+                  TextView b = new TextView(this);
+                  b.setText(label);
+                  b.setGravity(Gravity.CENTER);
+                  b.setSingleLine(true);
+                  b.setTextSize(13f);
+                  b.setTypeface(Typeface.DEFAULT_BOLD);
+                  GradientDrawable g = round(style == 0 ? settings.chipColor
+                      : (style == 1 ? Color.TRANSPARENT : settings.accent), 14);
+                  if (style == 1) g.setStroke(dp(2), settings.accent);
+                  b.setBackground(g);
+                  b.setTextColor(style == 2 ? Color.WHITE : settings.textColor);
+                  b.setOnClickListener(v -> action.run());
+                  pressFx(b);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), weight);
+                  lp.setMargins(dp(3), 0, dp(3), 0);
+                  row.addView(b, lp);
+              }
+
               private void buildButtons() {
                   btnRow.removeAllViews();
-                  addBtn(btnRow, "Калибровка", () -> capture(CALIBRATE), 1f);
-                  addBtn(btnRow, "Подсказка",  () -> capture(HINT),      1f);
-                  addBtn(btnRow, "Ответ",      () -> capture(ANSWER),    1f);
-                  addBtn(btnRow, "⚙",          this::toggleSettings,     0.45f,
-                      settings.chipColor, settings.textColor);
-                  addBtn(btnRow, "×",          this::stopSelf,           0.4f,
-                      0xFFC62828, Color.WHITE);
-              }
-
-              private void addBtn(LinearLayout row, String label, Runnable action, float weight) {
-                  addBtn(row, label, action, weight, settings.accent, Color.WHITE);
-              }
-
-              private void addBtn(LinearLayout row, String label, Runnable action, float weight,
-                                  int bgColor, int fgColor) {
-                  Button b = new Button(this);
-                  b.setText(label); b.setTextSize(10f); b.setMinWidth(0); b.setMinimumWidth(0);
-                  b.setAllCaps(false);
-                  b.setTextColor(fgColor);
-                  b.setBackground(round(bgColor, 12));
-                  b.setPadding(dp(4), 0, dp(4), 0);
-                  b.setOnClickListener(v -> action.run());
-                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), weight);
-                  lp.setMargins(dp(3), dp(2), dp(3), dp(2));
-                  row.addView(b, lp);
+                  actionBtn(btnRow, "Калибровка", () -> capture(CALIBRATE), 1.15f, 0);
+                  actionBtn(btnRow, "Подсказка",  () -> capture(HINT),      1f,    1);
+                  actionBtn(btnRow, "Ответ",      () -> capture(ANSWER),    1f,    2);
               }
 
               // ================================================================== Настройки
 
-              private LinearLayout buildSettingsView() {
-                  LinearLayout v = new LinearLayout(this);
-                  v.setOrientation(LinearLayout.VERTICAL);
-                  v.setPadding(0, dp(6), 0, dp(4));
-
-                  addHeader(v, "▶ Тема");
-                  addThemeRow(v);
-
-                  addHeader(v, "▶ Стрелка");
-                  addStepRow(v, "Стиль:",
-                      ARROW_STYLE_N, ARROW_STYLE_VALS, (float) settings.arrowStyle,
-                      a -> { settings.arrowStyle = Math.round(a); applySettings(); });
-                  addColorRow(v, "Цвет:",
-                      ARROW_COLORS, settings.arrowColor,
-                      c -> { settings.arrowColor = c; applySettings(); });
-                  addStepRow(v, "Прозрачность:",
-                      ALPHA_NAMES, ALPHA_VALS, settings.arrowAlpha,
-                      a -> { settings.arrowAlpha = a; applySettings(); });
-                  addStepRow(v, "Толщина:",
-                      ARROW_W_N, ARROW_W_VALS, settings.arrowWidthFrac,
-                      w -> { settings.arrowWidthFrac = w; applySettings(); });
-
-                  addHeader(v, "▶ Подсветка клеток");
-                  addToggleRow(v, "Показывать:", settings.showHighlight,
-                      b -> { settings.showHighlight = b; applySettings(); });
-                  addColorRow(v, "Старт:",
-                      HI_FROM_COLORS, settings.fromColor,
-                      c -> { settings.fromColor = c; applySettings(); });
-                  addColorRow(v, "Финиш:",
-                      HI_TO_COLORS, settings.toColor,
-                      c -> { settings.toColor = c; applySettings(); });
-                  addStepRow(v, "Прозрачность:",
-                      ALPHA_NAMES, ALPHA_VALS, settings.highlightAlpha,
-                      a -> { settings.highlightAlpha = a; applySettings(); });
-                  addStepRow(v, "Рамка:",
-                      BORDER_W_N, BORDER_W_VALS, settings.borderWidthFrac,
-                      w -> { settings.borderWidthFrac = w; applySettings(); });
-
-                  addHeader(v, "▶ Панель");
-                  addStepRow(v, "Прозрачность:",
-                      ALPHA_NAMES, ALPHA_VALS, settings.panelAlpha,
-                      a -> { settings.panelAlpha = a; applySettings(); });
-
-                  LinearLayout btns = new LinearLayout(this);
-                  addBtn(btns, "Сброс", () -> {
-                      settings.reset(); settings.save(this);
-                      rebuildSettings(); applySettings();
-                  }, 1f);
-                  addBtn(btns, "✓ Готово", this::hideSettings, 1f);
-                  v.addView(btns);
-                  return v;
-              }
-
-              private void addHeader(LinearLayout p, String text) {
+              private void section(LinearLayout parent, String text) {
                   TextView h = new TextView(this);
-                  h.setText(text); h.setTextColor(settings.headerColor); h.setTextSize(12f);
-                  h.setPadding(0, dp(8), 0, dp(2));
-                  p.addView(h);
+                  h.setText(text);
+                  h.setTextSize(10f);
+                  h.setTypeface(Typeface.DEFAULT_BOLD);
+                  h.setLetterSpacing(0.12f);
+                  h.setTextColor(settings.headerColor);
+                  h.setPadding(dp(2), dp(14), 0, dp(6));
+                  parent.addView(h);
               }
 
-              private void addColorRow(LinearLayout parent, String label,
-                                       int[] colors, int current, IntConsumer setter) {
-                  LinearLayout row = makeRow();
-                  addLabel(row, label);
+              private LinearLayout rowBox(LinearLayout parent, String label) {
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(0, 0, 0, dp(8));
+                  TextView l = new TextView(this);
+                  l.setText(label);
+                  l.setTextSize(11f);
+                  l.setTextColor(Settings.withAlpha(settings.textColor, 0.65f));
+                  l.setPadding(dp(2), 0, 0, dp(4));
+                  box.addView(l);
+                  parent.addView(box);
+                  return box;
+              }
 
-                  LinearLayout colorLine = new LinearLayout(this);
+              private LinearLayout segmented(String[] names, int selected, IntConsumer pick) {
+                  LinearLayout box = new LinearLayout(this);
+                  box.setBackground(round(settings.chipColor, 12));
+                  box.setPadding(dp(3), dp(3), dp(3), dp(3));
+                  for (int i = 0; i < names.length; i++) {
+                      final int idx = i;
+                      boolean sel = i == selected;
+                      TextView t = new TextView(this);
+                      t.setText(names[i]);
+                      t.setTextSize(11f);
+                      t.setGravity(Gravity.CENTER);
+                      t.setSingleLine(true);
+                      t.setTextColor(sel ? Color.WHITE : Settings.withAlpha(settings.textColor, 0.85f));
+                      if (sel) {
+                          t.setTypeface(Typeface.DEFAULT_BOLD);
+                          t.setBackground(round(settings.accent, 9));
+                      }
+                      t.setOnClickListener(v -> {
+                          pick.accept(idx); settings.save(this); rebuildSettings();
+                      });
+                      box.addView(t, new LinearLayout.LayoutParams(0, dp(32), 1f));
+                  }
+                  return box;
+              }
+
+              private void addSegRow(LinearLayout parent, String label, String[] names,
+                                     int selected, IntConsumer pick) {
+                  rowBox(parent, label).addView(segmented(names, selected, pick));
+              }
+
+              private void addValueRow(LinearLayout parent, String label, String[] names,
+                                       float[] vals, float current, Consumer<Float> setter) {
+                  int best = 0;
+                  for (int i = 1; i < vals.length; i++) {
+                      if (Math.abs(vals[i] - current) < Math.abs(vals[best] - current)) best = i;
+                  }
+                  rowBox(parent, label).addView(segmented(names, best, i -> setter.accept(vals[i])));
+              }
+
+              private void addColorRow(LinearLayout parent, String label, int[] colors,
+                                       int current, IntConsumer setter) {
+                  LinearLayout box = rowBox(parent, label);
+                  LinearLayout line = new LinearLayout(this);
                   for (int color : colors) {
                       boolean sel = color == current;
-                      LinearLayout wrap = new LinearLayout(this);
-                      int sz = dp(26);
-                      LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(sz, sz);
-                      wlp.setMargins(dp(2), dp(2), dp(2), dp(2));
-                      wrap.setLayoutParams(wlp);
-                      wrap.setBackgroundColor(sel ? settings.textColor : Color.TRANSPARENT);
-                      wrap.setPadding(sel ? dp(2) : 0, sel ? dp(2) : 0, sel ? dp(2) : 0, sel ? dp(2) : 0);
-
                       View dot = new View(this);
-                      dot.setLayoutParams(new LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          LinearLayout.LayoutParams.MATCH_PARENT));
-                      dot.setBackgroundColor(color);
-                      wrap.addView(dot);
-
+                      GradientDrawable g = new GradientDrawable();
+                      g.setShape(GradientDrawable.OVAL);
+                      g.setColor(color);
+                      g.setStroke(dp(sel ? 3 : 1),
+                          sel ? settings.textColor : Settings.withAlpha(settings.textColor, 0.25f));
+                      dot.setBackground(g);
                       final int fc = color;
-                      wrap.setOnClickListener(vv -> {
+                      dot.setOnClickListener(vv -> {
                           setter.accept(fc); settings.save(this); rebuildSettings();
                       });
-                      colorLine.addView(wrap);
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(30), dp(30));
+                      lp.setMargins(dp(3), dp(2), dp(3), dp(2));
+                      line.addView(dot, lp);
                   }
-                  HorizontalScrollView hsv2 = new HorizontalScrollView(this);
-                  hsv2.setHorizontalScrollBarEnabled(false);
-                  hsv2.addView(colorLine);
-                  row.addView(hsv2);
-                  parent.addView(row);
-              }
-
-              private void addStepRow(LinearLayout parent, String label,
-                                      String[] names, float[] vals,
-                                      float current, Consumer<Float> setter) {
-                  LinearLayout row = makeRow();
-                  addLabel(row, label);
-                  for (int i = 0; i < vals.length; i++) {
-                      final float val = vals[i];
-                      boolean sel = Math.abs(val - current) < 0.001f;
-                      Button b = makeStepBtn(names[i], sel);
-                      b.setOnClickListener(vv -> {
-                          setter.accept(val); settings.save(this); rebuildSettings();
-                      });
-                      row.addView(b, new LinearLayout.LayoutParams(0, dp(36), 1f));
-                  }
-                  parent.addView(row);
-              }
-
-              private void addToggleRow(LinearLayout parent, String label,
-                                        boolean current, Consumer<Boolean> setter) {
-                  LinearLayout row = makeRow();
-                  addLabel(row, label);
-                  for (boolean val : new boolean[]{true, false}) {
-                      boolean sel = val == current;
-                      Button b = makeStepBtn(val ? "Вкл" : "Выкл", sel);
-                      b.setOnClickListener(vv -> {
-                          setter.accept(val); settings.save(this); rebuildSettings();
-                      });
-                      row.addView(b, new LinearLayout.LayoutParams(0, dp(36), 1f));
-                  }
-                  parent.addView(row);
-              }
-
-              private LinearLayout makeRow() {
-                  LinearLayout r = new LinearLayout(this);
-                  r.setGravity(Gravity.CENTER_VERTICAL);
-                  r.setPadding(0, dp(1), 0, dp(1));
-                  return r;
-              }
-
-              private void addLabel(LinearLayout row, String text) {
-                  TextView lbl = new TextView(this);
-                  lbl.setText(text); lbl.setTextColor(Settings.withAlpha(settings.textColor, 0.75f)); lbl.setTextSize(11f);
-                  lbl.setMinWidth(dp(76));
-                  row.addView(lbl);
-              }
-
-              private Button makeStepBtn(String text, boolean selected) {
-                  Button b = new Button(this);
-                  b.setText(text); b.setTextSize(10f); b.setMinWidth(0); b.setMinimumWidth(0);
-                  b.setAllCaps(false);
-                  b.setTextColor(selected ? Color.WHITE : settings.textColor);
-                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-                  lp.setMargins(dp(2), dp(1), dp(2), dp(1));
-                  b.setLayoutParams(lp);
-                  b.setPadding(dp(2), 0, dp(2), 0);
-                  b.setBackground(round(selected ? settings.accent : settings.chipColor, 10));
-                  return b;
+                  HorizontalScrollView hsv = new HorizontalScrollView(this);
+                  hsv.setHorizontalScrollBarEnabled(false);
+                  hsv.addView(line);
+                  box.addView(hsv);
               }
 
               private void addThemeRow(LinearLayout parent) {
-                  LinearLayout row = makeRow();
-                  addLabel(row, "Тема:");
+                  LinearLayout box = new LinearLayout(this);
+                  box.setPadding(0, 0, 0, dp(6));
                   LinearLayout line = new LinearLayout(this);
                   for (int i = 0; i < Settings.THEME_NAMES.length; i++) {
                       final int idx = i;
                       boolean sel = settings.theme == i;
-                      Button b = new Button(this);
-                      b.setText(Settings.THEME_NAMES[i]); b.setTextSize(10f); b.setAllCaps(false);
-                      b.setMinWidth(0); b.setMinimumWidth(0);
+                      TextView b = new TextView(this);
+                      b.setText(Settings.THEME_NAMES[i]);
+                      b.setTextSize(11f);
+                      b.setTypeface(Typeface.DEFAULT_BOLD);
+                      b.setGravity(Gravity.CENTER);
                       b.setTextColor(Color.WHITE);
-                      GradientDrawable g = round(Settings.themeAccent(i), 10);
+                      GradientDrawable g = round(Settings.themeAccent(i), 17);
                       if (sel) g.setStroke(dp(2), settings.textColor);
                       b.setBackground(g);
-                      b.setPadding(dp(8), 0, dp(8), 0);
-                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.WRAP_CONTENT, dp(34));
-                      lp.setMargins(dp(2), dp(1), dp(2), dp(1));
+                      b.setPadding(dp(14), 0, dp(14), 0);
                       b.setOnClickListener(vv -> {
                           settings.applyTheme(idx); settings.save(this);
                           applySettings(); rebuildSettings();
                       });
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.WRAP_CONTENT, dp(34));
+                      lp.setMargins(dp(3), dp(2), dp(3), dp(2));
                       line.addView(b, lp);
                   }
                   HorizontalScrollView hsv = new HorizontalScrollView(this);
                   hsv.setHorizontalScrollBarEnabled(false);
                   hsv.addView(line);
-                  row.addView(hsv);
-                  parent.addView(row);
+                  box.addView(hsv);
+                  parent.addView(box);
+              }
+
+              private LinearLayout buildSettingsView() {
+                  LinearLayout v = new LinearLayout(this);
+                  v.setOrientation(LinearLayout.VERTICAL);
+                  v.setPadding(0, dp(2), 0, 0);
+
+                  section(v, "ТЕМА");
+                  addThemeRow(v);
+
+                  section(v, "СТРЕЛКА");
+                  addSegRow(v, "Стиль", ARROW_STYLE_N, settings.arrowStyle,
+                      i -> { settings.arrowStyle = i; applySettings(); });
+                  addColorRow(v, "Цвет", ARROW_COLORS, settings.arrowColor,
+                      c -> { settings.arrowColor = c; applySettings(); });
+                  addValueRow(v, "Прозрачность", ALPHA_NAMES, ALPHA_VALS, settings.arrowAlpha,
+                      a -> { settings.arrowAlpha = a; applySettings(); });
+                  addValueRow(v, "Толщина", ARROW_W_N, ARROW_W_VALS, settings.arrowWidthFrac,
+                      w -> { settings.arrowWidthFrac = w; applySettings(); });
+
+                  section(v, "ПОДСВЕТКА КЛЕТОК");
+                  addSegRow(v, "Показывать", new String[]{"Вкл", "Выкл"}, settings.showHighlight ? 0 : 1,
+                      i -> { settings.showHighlight = (i == 0); applySettings(); });
+                  addColorRow(v, "Цвет старта", HI_FROM_COLORS, settings.fromColor,
+                      c -> { settings.fromColor = c; applySettings(); });
+                  addColorRow(v, "Цвет финиша", HI_TO_COLORS, settings.toColor,
+                      c -> { settings.toColor = c; applySettings(); });
+                  addValueRow(v, "Прозрачность", ALPHA_NAMES, ALPHA_VALS, settings.highlightAlpha,
+                      a -> { settings.highlightAlpha = a; applySettings(); });
+                  addValueRow(v, "Рамка", BORDER_W_N, BORDER_W_VALS, settings.borderWidthFrac,
+                      w -> { settings.borderWidthFrac = w; applySettings(); });
+
+                  section(v, "ПАНЕЛЬ");
+                  addValueRow(v, "Прозрачность", ALPHA_NAMES, ALPHA_VALS, settings.panelAlpha,
+                      a -> { settings.panelAlpha = a; applySettings(); });
+
+                  LinearLayout btns = new LinearLayout(this);
+                  btns.setPadding(0, dp(10), 0, dp(4));
+                  actionBtn(btns, "Сбросить", () -> {
+                      settings.reset(); settings.save(this);
+                      applySettings(); rebuildSettings();
+                  }, 1f, 0);
+                  actionBtn(btns, "Готово", this::hideSettings, 1f, 2);
+                  v.addView(btns);
+                  return v;
               }
 
               private void toggleSettings() {
@@ -1587,19 +1727,24 @@ jobs:
               private void applySettings() {
                   marks.update(settings);
                   applyPanelBg();
-                  if (status != null) status.setTextColor(settings.textColor);
+                  if (status != null) styleStatus();
                   if (btnRow != null) buildButtons();
+                  if (header != null) fillHeader();
               }
 
               private void applyPanelBg() {
-                  if (panel != null) {
-                      int bg = Color.argb(Math.round(settings.panelAlpha * 255),
-                          Color.red(settings.panelBg), Color.green(settings.panelBg),
-                          Color.blue(settings.panelBg));
-                      GradientDrawable g = round(bg, 18);
-                      g.setStroke(dp(1), Settings.withAlpha(settings.accent, 0.9f));
-                      panel.setBackground(g);
-                  }
+                  if (panel == null) return;
+                  int a = Math.round(settings.panelAlpha * 255);
+                  int top = mix(settings.panelBg, Color.WHITE, 0.07f);
+                  int[] colors = {
+                      Color.argb(a, Color.red(top), Color.green(top), Color.blue(top)),
+                      Color.argb(a, Color.red(settings.panelBg), Color.green(settings.panelBg),
+                          Color.blue(settings.panelBg))
+                  };
+                  GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, colors);
+                  g.setCornerRadius(dp(22));
+                  g.setStroke(dp(1), Settings.withAlpha(settings.textColor, 0.14f));
+                  panel.setBackground(g);
               }
 
               // ================================================================== Съёмка
