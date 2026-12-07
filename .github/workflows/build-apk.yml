@@ -892,6 +892,58 @@ jobs:
                   }
               }
 
+              /** Несколько лучших вариантов (MultiPV): первый — лучший ход, далее по убыванию оценки. */
+              List<Result> analyseMulti(List<String> moves, int ms, int lines) throws Exception {
+                  send("setoption name MultiPV value " + lines);
+                  position(moves);
+                  send("go movetime " + ms);
+                  long deadline = System.currentTimeMillis() + ms + 10000;
+                  Result[] found = new Result[lines];
+                  String bestMove = "(none)";
+                  while (true) {
+                      String text = line(deadline);
+                      if (text.startsWith("bestmove")) {
+                          String[] parts = text.split("\\s+");
+                          if (parts.length > 1) bestMove = parts[1];
+                          break;
+                      }
+                      if (!text.startsWith("info") || !text.contains(" score ") || !text.contains(" pv ")
+                          || text.contains("bound")) continue;
+                      String[] t = text.split("\\s+");
+                      int idx = 1, scoreAt = -1, pvAt = -1;
+                      for (int i = 0; i < t.length; i++) {
+                          if (t[i].equals("multipv") && i + 1 < t.length) {
+                              try { idx = Integer.parseInt(t[i + 1]); } catch (NumberFormatException ignored) {}
+                          } else if (t[i].equals("score")) scoreAt = i;
+                          else if (t[i].equals("pv")) { pvAt = i; break; }
+                      }
+                      if (scoreAt < 0 || pvAt < 0 || scoreAt + 2 >= t.length || pvAt + 1 >= t.length) continue;
+                      if (idx < 1 || idx > lines) continue;
+                      try {
+                          int value = Integer.parseInt(t[scoreAt + 2]);
+                          Result r = new Result();
+                          r.move = t[pvAt + 1];
+                          if (t[scoreAt + 1].equals("cp")) r.cp = value;
+                          else if (t[scoreAt + 1].equals("mate")) r.cp = value > 0 ? 30000 - value : -30000 - value;
+                          else continue;
+                          found[idx - 1] = r;
+                      } catch (NumberFormatException ignored) {
+                      }
+                  }
+                  send("setoption name MultiPV value 1");
+
+                  ArrayList<Result> result = new ArrayList<>();
+                  for (Result r : found) if (r != null) result.add(r);
+                  if (result.isEmpty()) {
+                      Result r = new Result();
+                      r.move = bestMove;
+                      result.add(r);
+                  } else if (!bestMove.equals("(none)") && !result.get(0).move.equals(bestMove)) {
+                      result.get(0).move = bestMove;
+                  }
+                  return result;
+              }
+
               void close() {
                   try {
                       input.println("quit");
@@ -1348,6 +1400,8 @@ jobs:
 
               private int from = -1;
               private int to   = -1;
+              private int from2 = -1;   // запасной ход другой фигурой
+              private int to2   = -1;
 
               private float appear = 1f;   // 0..1 — появление
               private float pulse  = 0f;   // 0..1 — пульсация
@@ -1369,6 +1423,12 @@ jobs:
               }
 
               void show(float boardTop, float boardLeft, float cell, int from, int to) {
+                  show(boardTop, boardLeft, cell, from, to, -1, -1);
+              }
+
+              void show(float boardTop, float boardLeft, float cell, int from, int to, int from2, int to2) {
+                  this.from2 = from2;
+                  this.to2   = to2;
                   this.boardTop  = boardTop;
                   this.boardLeft = boardLeft;
                   this.cell      = cell;
@@ -1406,6 +1466,8 @@ jobs:
                   cancelAnims();
                   from = -1;
                   to   = -1;
+                  from2 = -1;
+                  to2   = -1;
                   invalidate();
               }
 
@@ -1434,7 +1496,12 @@ jobs:
                   if (from < 0 || cell <= 0) return;
                   float k = k();
 
+                  int altColor = settings.fromColor;
                   if (settings.showHighlight) {
+                      if (from2 >= 0) {
+                          drawSquare(canvas, from2, altColor, k * 0.65f);
+                          if (to2 >= 0) drawSquare(canvas, to2, altColor, k * 0.65f);
+                      }
                       drawSquare(canvas, from, settings.fromColor, k);
                       if (to >= 0) drawSquare(canvas, to, settings.toColor, k);
                   }
@@ -1446,8 +1513,17 @@ jobs:
                       float cy2 = boardTop  + (to   / 8 + 0.5f) * cell;
                       // Стрелка «вырастает» от начальной клетки
                       float t = settings.animStyle == 0 ? 1f : appear;
+                      float am = settings.animStyle == 2 ? (0.80f + 0.20f * pulse) : 1f;
+                      if (from2 >= 0 && to2 >= 0) {
+                          float ax1 = boardLeft + (from2 % 8 + 0.5f) * cell;
+                          float ay1 = boardTop  + (from2 / 8 + 0.5f) * cell;
+                          float ax2 = boardLeft + (to2   % 8 + 0.5f) * cell;
+                          float ay2 = boardTop  + (to2   / 8 + 0.5f) * cell;
+                          drawArrow(canvas, ax1, ay1, ax1 + (ax2 - ax1) * t, ay1 + (ay2 - ay1) * t,
+                              am * 0.75f, altColor);
+                      }
                       drawArrow(canvas, cx1, cy1, cx1 + (cx2 - cx1) * t, cy1 + (cy2 - cy1) * t,
-                          settings.animStyle == 2 ? (0.80f + 0.20f * pulse) : 1f);
+                          am, settings.arrowColor);
                   }
               }
 
@@ -1520,7 +1596,8 @@ jobs:
 
               // ---------------------------------------------------------------- стрелка
 
-              private void drawArrow(Canvas canvas, float x1, float y1, float x2, float y2, float alphaMul) {
+              private void drawArrow(Canvas canvas, float x1, float y1, float x2, float y2,
+                                     float alphaMul, int baseColor) {
                   float dx = x2 - x1, dy = y2 - y1;
                   float len = (float) Math.sqrt(dx * dx + dy * dy);
                   int style = settings.arrowStyle;   // 0 простая, 1 контур, 2 свечение, 3 градиент, 4 линия, 5 пунктир
@@ -1542,14 +1619,14 @@ jobs:
                   tipPath.lineTo(sx2 - px * tipR * 0.9f, sy2 - py * tipR * 0.9f);
                   tipPath.close();
 
-                  int main = fade(settings.arrowPaint(), alphaMul);
+                  int main = fade(Settings.withAlpha(baseColor, settings.arrowAlpha), alphaMul);
 
                   if (style == 2) {
                       float[] extra = {cell * 0.32f, cell * 0.21f, cell * 0.11f};
                       float[] alpha = {0.10f, 0.16f, 0.26f};
                       for (int i = 0; i < 3; i++) {
                           paintArrow(canvas, sx1, sy1, sx2, sy2, arrowW,
-                              fade(Settings.withAlpha(settings.arrowColor, alpha[i]), alphaMul), extra[i], false);
+                              fade(Settings.withAlpha(baseColor, alpha[i]), alphaMul), extra[i], false);
                       }
                   } else if (style == 1) {
                       paintArrow(canvas, sx1, sy1, sx2, sy2, arrowW,
@@ -1558,7 +1635,7 @@ jobs:
                   }
 
                   if (style == 3) { // Градиент: от прозрачного у старта к насыщенному у острия
-                      int c0 = fade(settings.arrowPaint(), alphaMul * 0.15f);
+                      int c0 = fade(Settings.withAlpha(baseColor, settings.arrowAlpha), alphaMul * 0.15f);
                       Shader grad = new LinearGradient(x1, y1, x2, y2, c0, main, Shader.TileMode.CLAMP);
                       shaft.setShader(grad);
                       tip.setShader(grad);
@@ -1672,6 +1749,7 @@ jobs:
               private Engine        engine;
               private Vision        vision;
               private Engine.Result hint;
+              private Engine.Result alt;      // запасной ход другой фигурой
               private int           hintPly = -1;
 
               private HandlerThread thread;
@@ -2383,12 +2461,18 @@ jobs:
               }
 
               private void showMarks(int engineFrom, int engineTo) {
+                  showMarks(engineFrom, engineTo, -1, -1);
+              }
+
+              private void showMarks(int engineFrom, int engineTo, int altFrom, int altTo) {
                   final Vision v = vision;
                   main.post(() -> {
                       if (!stopped && marks != null && v != null) {
                           int vFrom = v.engineToVisual(engineFrom);
                           int vTo   = engineTo >= 0 ? v.engineToVisual(engineTo) : -1;
-                          marks.show(v.boardTop, v.boardLeft, v.cell, vFrom, vTo);
+                          int aFrom = altFrom >= 0 ? v.engineToVisual(altFrom) : -1;
+                          int aTo   = altTo   >= 0 ? v.engineToVisual(altTo)   : -1;
+                          marks.show(v.boardTop, v.boardLeft, v.cell, vFrom, vTo, aFrom, aTo);
                       }
                   });
               }
@@ -2479,7 +2563,7 @@ jobs:
 
               private void resetEngine() {
                   if (engine != null) engine.close();
-                  engine = null; hint = null; hintPly = -1;
+                  engine = null; hint = null; alt = null; hintPly = -1;
               }
 
               // ================================================================== Логика
@@ -2497,7 +2581,7 @@ jobs:
 
                   if (mode == CALIBRATE) {
                       vision = new Vision(image);
-                      history.clear(); board = START.toCharArray(); hint = null; hintPly = -1;
+                      history.clear(); board = START.toCharArray(); hint = null; alt = null; hintPly = -1;
                       engine.newGame();
                       String orient = vision.flipped ? "ты играешь чёрными (чёрные снизу)"
                                                      : "ты играешь белыми (белые снизу)";
@@ -2524,7 +2608,9 @@ jobs:
                   }
 
                   if (hint == null || hintPly != history.size()) {
-                      hint = engine.analyse(history, 1500);
+                      List<Engine.Result> lines = engine.analyseMulti(history, 1700, 4);
+                      hint = lines.get(0);
+                      alt = pickAlt(lines);
                       hintPly = history.size();
                   }
                   String move = hint.move;
@@ -2539,10 +2625,33 @@ jobs:
                       say(feedback + "Подсказка: фигура на " + move.substring(0, 2)
                           + " (" + name(board[from]) + ").\nКуда её поставить? «Ответ» покажет ход.");
                   } else {
-                      showMarks(from, square(move, 2));
+                      String altText;
+                      if (alt != null) {
+                          showMarks(from, square(move, 2), square(alt.move, 0), square(alt.move, 2));
+                          altText = "\nЗапасной ход другой фигурой: " + moveText(alt.move, board)
+                              + notes(alt.move, board) + " (" + evalLine(alt.cp) + ").";
+                      } else {
+                          showMarks(from, square(move, 2));
+                          altText = "\nДругого хорошего хода другой фигурой нет.";
+                      }
                       say(feedback + "Лучший ход: " + moveText(move, board)
-                          + notes(move, board) + ".\nОценка: " + evalLine(hint.cp) + ".");
+                          + notes(move, board) + ".\nОценка: " + evalLine(hint.cp) + "." + altText);
                   }
+              }
+
+              /** Второй хороший ход другой фигурой: не хуже лучшего более чем на 0.8 пешки. */
+              private Engine.Result pickAlt(List<Engine.Result> lines) {
+                  if (lines.size() < 2) return null;
+                  Engine.Result best = lines.get(0);
+                  if (best.move.equals("(none)") || best.move.equals("0000")) return null;
+                  int fromBest = square(best.move, 0);
+                  for (int i = 1; i < lines.size(); i++) {
+                      Engine.Result r = lines.get(i);
+                      if (r.move.length() < 4 || r.move.equals("(none)") || r.move.equals("0000")) continue;
+                      if (square(r.move, 0) == fromBest) continue;
+                      if (r.cp >= best.cp - 80) return r;
+                  }
+                  return null;
               }
 
               private String review(List<String> before, char[] boardBefore) throws Exception {
