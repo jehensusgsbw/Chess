@@ -110,6 +110,7 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.VIBRATE"/>
 
               <application
                   android:label="Шахматный тренер"
@@ -756,7 +757,65 @@ jobs:
               int   panelStyle       = 0;   // 0 стекло, 1 плоская, 2 контур, 3 акцент
               int   corners          = 1;   // 0 острые, 1 мягкие, 2 круглые
 
+              // Тренировка
+              int   notation         = 0;      // 0 словами, 1 К Ф Л С, 2 N Q R B
+              int   hintSteps        = 1;      // 0 сразу фигура, 1 по шагам (фигура → клетка)
+              int   thinkDelay       = 0;      // 0 нет, 1 — 5 с, 2 — 10 с, 3 — 20 с
+              int   analysisTime     = 1;      // 0 быстро, 1 обычно, 2 глубоко
+              boolean showIdea       = true;
+              boolean showEval       = true;
+              boolean vibrate        = false;
+
+              static final String[] PRESET_NAMES = {"Классика", "Неон-ночь", "Минимал", "Золото", "Свежий день", "Сакура"};
+              private static final int[] PRESET_THEME = {0, 3, 1, 8, 2, 7};
+
               Settings() { reset(); }
+
+              static int presetTheme(int i) { return PRESET_THEME[i]; }
+
+              /** Готовый образ: тема, стрелка, подсветка, свечение и анимация сразу. Тренировочные настройки не трогает. */
+              void applyPreset(int i) {
+                  resetLook();
+                  switch (i) {
+                      case 1: // Неон-ночь
+                          applyTheme(3);
+                          arrowStyle = 5; glowLevel = 3; glowSize = 2; glowCellLevel = 2;
+                          highlightStyle = 3; highlightAlpha = 0.30f;
+                          animIn = 3; animFx = 2; panelStyle = 3; corners = 2;
+                          altArrowStyle = 4;
+                          break;
+                      case 2: // Минимал
+                          applyTheme(1);
+                          arrowStyle = 3; tipShape = 1; arrowStart = 1; arrowWidthFrac = 0.12f;
+                          glowLevel = 0; glowCellLevel = 0;
+                          highlightStyle = 1; highlightAlpha = 0.22f; cellInset = 2;
+                          animIn = 1; animFx = 0; panelStyle = 1; corners = 0;
+                          altArrowStyle = 3; badges = true;
+                          break;
+                      case 3: // Золото
+                          applyTheme(8);
+                          arrowStyle = 2; tipShape = 2; glowLevel = 1; glowCellLevel = 1;
+                          highlightStyle = 0; animIn = 3; animFx = 1; panelStyle = 0; corners = 2;
+                          altArrowStyle = 1;
+                          break;
+                      case 4: // Свежий день
+                          applyTheme(2);
+                          arrowStyle = 1; glowLevel = 0; glowCellLevel = 0;
+                          highlightStyle = 0; highlightAlpha = 0.30f;
+                          animIn = 2; animFx = 0; panelStyle = 2; corners = 1;
+                          altArrowStyle = 4;
+                          break;
+                      case 5: // Сакура
+                          applyTheme(7);
+                          arrowStyle = 0; tipShape = 3; glowLevel = 2; glowCellLevel = 1;
+                          highlightStyle = 4; highlightAlpha = 0.40f;
+                          animIn = 1; animFx = 1; panelStyle = 0; corners = 2;
+                          altArrowStyle = 4;
+                          break;
+                      default: // Классика — значения по умолчанию
+                          break;
+                  }
+              }
 
               // ---------- темы ----------
 
@@ -868,6 +927,13 @@ jobs:
                   ed.putInt("altHiStyle",   altHiStyle);
                   ed.putFloat("altHiAlpha", altHiAlpha);
                   ed.putInt("altGlow",      altGlow);
+                  ed.putInt("notation",     notation);
+                  ed.putInt("hintSteps",    hintSteps);
+                  ed.putInt("thinkDelay",   thinkDelay);
+                  ed.putInt("analysisTime", analysisTime);
+                  ed.putBoolean("showIdea", showIdea);
+                  ed.putBoolean("showEval", showEval);
+                  ed.putBoolean("vibrate",  vibrate);
                   ed.putInt("animIn",       animIn);
                   ed.putInt("animFx",       animFx);
                   ed.putInt("animSpeed",    animSpeed);
@@ -916,6 +982,13 @@ jobs:
                   altHiStyle      = p.getInt("altHiStyle",   altHiStyle);
                   altHiAlpha      = p.getFloat("altHiAlpha", altHiAlpha);
                   altGlow         = p.getInt("altGlow",      altGlow);
+                  notation        = p.getInt("notation",     notation);
+                  hintSteps       = p.getInt("hintSteps",    hintSteps);
+                  thinkDelay      = p.getInt("thinkDelay",   thinkDelay);
+                  analysisTime    = p.getInt("analysisTime", analysisTime);
+                  showIdea        = p.getBoolean("showIdea", showIdea);
+                  showEval        = p.getBoolean("showEval", showEval);
+                  vibrate         = p.getBoolean("vibrate",  vibrate);
                   animIn          = p.getInt("animIn",       animIn);
                   animFx          = p.getInt("animFx",       animFx);
                   animSpeed       = p.getInt("animSpeed",    animSpeed);
@@ -923,7 +996,20 @@ jobs:
                   derive();
               }
 
+              /** Полный сброс: внешний вид и тренировочные настройки. */
               void reset() {
+                  resetLook();
+                  notation     = 0;
+                  hintSteps    = 1;
+                  thinkDelay   = 0;
+                  analysisTime = 1;
+                  showIdea     = true;
+                  showEval     = true;
+                  vibrate      = false;
+              }
+
+              /** Сброс только внешнего вида. */
+              void resetLook() {
                   applyTheme(0);
                   arrowStyle      = 1;
                   arrowAlpha      = 0.75f;
@@ -960,8 +1046,267 @@ jobs:
               }
           }
           EOF_FILE_12
+          mkdir -p "$(dirname app/src/main/java/ru/chesscoach/Notation.java)"
+          cat > app/src/main/java/ru/chesscoach/Notation.java <<'EOF_FILE_13'
+          // SPDX-License-Identifier: GPL-3.0-or-later
+          package ru.chesscoach;
+
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Locale;
+
+          /** Запись ходов, пояснения и подсчёт точности. Не зависит от Android. */
+          final class Notation {
+              private Notation() {}
+
+              /** Оценённый ход пользователя (для итогов партии). */
+              static final class Rec {
+                  String playedText = "";
+                  String bestText = "";
+                  int loss;          // потеря в сотых пешки
+                  double accuracy;   // 0..100
+              }
+
+              // ------------------------------------------------------------ базовые операции
+
+              static int square(String m, int o) {
+                  return (8 - (m.charAt(o + 1) - '0')) * 8 + m.charAt(o) - 'a';
+              }
+
+              static char[] apply(char[] old, String m) {
+                  char[] r = old.clone();
+                  int fr = square(m, 0), to = square(m, 2);
+                  char p = r[fr];
+                  if (Character.toLowerCase(p) == 'p' && fr % 8 != to % 8 && r[to] == '.') {
+                      r[(fr / 8) * 8 + to % 8] = '.';
+                  }
+                  r[fr] = '.'; r[to] = p;
+                  if (Character.toLowerCase(p) == 'k' && Math.abs(to - fr) == 2) {
+                      int rf = fr / 8 * 8 + (to > fr ? 7 : 0);
+                      int rt = to > fr ? to - 1 : to + 1;
+                      r[rt] = r[rf]; r[rf] = '.';
+                  }
+                  if (m.length() == 5) {
+                      r[to] = Character.isUpperCase(p) ? Character.toUpperCase(m.charAt(4)) : m.charAt(4);
+                  }
+                  return r;
+              }
+
+              static String name(char p) {
+                  switch (Character.toLowerCase(p)) {
+                      case 'p': return "Пешка"; case 'n': return "Конь";
+                      case 'b': return "Слон";  case 'r': return "Ладья";
+                      case 'q': return "Ферзь"; default:  return "Король";
+                  }
+              }
+
+              static String acc(char p) {
+                  switch (Character.toLowerCase(p)) {
+                      case 'p': return "пешку"; case 'n': return "коня";
+                      case 'b': return "слона"; case 'r': return "ладью";
+                      case 'q': return "ферзя"; default:  return "короля";
+                  }
+              }
+
+              // ------------------------------------------------------------ запись хода
+
+              /** «Пешка e2 → e4». */
+              static String words(String m, char[] b) {
+                  return name(b[square(m, 0)]) + " " + m.substring(0, 2) + " → " + m.substring(2, 4);
+              }
+
+              private static String letter(char p, int style) {
+                  char t = Character.toLowerCase(p);
+                  if (t == 'p') return "";
+                  if (style == 1) {
+                      switch (t) {
+                          case 'n': return "К"; case 'b': return "С"; case 'r': return "Л";
+                          case 'q': return "Ф"; default:  return "Кр";
+                      }
+                  }
+                  return String.valueOf(Character.toUpperCase(t));
+              }
+
+              /**
+               * Короткая запись: e4, Кf3, Лad1, exd5, O-O, e8=Ф+.
+               * style 1 — русские буквы фигур, 2 — латинские. legal нужен для уточнения (Лad1).
+               */
+              static String san(String m, char[] b, List<String> legal, int style) {
+                  int fr = square(m, 0), to = square(m, 2);
+                  char piece = b[fr];
+                  char t = Character.toLowerCase(piece);
+                  String check = givesCheck(b, m) ? "+" : "";
+
+                  if (t == 'k' && Math.abs(to - fr) == 2) {
+                      return (to > fr ? "O-O" : "O-O-O") + check;
+                  }
+                  boolean capture = b[to] != '.' || (t == 'p' && fr % 8 != to % 8);
+                  StringBuilder sb = new StringBuilder();
+                  sb.append(letter(piece, style));
+
+                  if (t == 'p') {
+                      if (capture) sb.append((char) ('a' + fr % 8));
+                  } else if (legal != null) {
+                      boolean other = false, sameFile = false, sameRank = false;
+                      for (String lm : legal) {
+                          if (lm.length() < 4) continue;
+                          int f2 = square(lm, 0);
+                          if (f2 == fr || square(lm, 2) != to || b[f2] != piece) continue;
+                          other = true;
+                          if (f2 % 8 == fr % 8) sameFile = true;
+                          if (f2 / 8 == fr / 8) sameRank = true;
+                      }
+                      if (other) {
+                          if (!sameFile) sb.append((char) ('a' + fr % 8));
+                          else if (!sameRank) sb.append((char) ('0' + (8 - fr / 8)));
+                          else sb.append((char) ('a' + fr % 8)).append((char) ('0' + (8 - fr / 8)));
+                      }
+                  }
+                  if (capture) sb.append('x');
+                  sb.append(m, 2, 4);
+                  if (m.length() == 5) sb.append('=').append(letter(Character.toUpperCase(m.charAt(4)), style));
+                  sb.append(check);
+                  return sb.toString();
+              }
+
+              // ------------------------------------------------------------ шах
+
+              private static final int[][] KNIGHT = {{-2,-1},{-2,1},{-1,-2},{-1,2},{1,-2},{1,2},{2,-1},{2,1}};
+              private static final int[][] DIAG = {{-1,-1},{-1,1},{1,-1},{1,1}};
+              private static final int[][] ORTHO = {{-1,0},{1,0},{0,-1},{0,1}};
+
+              /** Атакует ли сторона byWhite клетку sq (без учёта связок — для шаха этого достаточно). */
+              static boolean attacked(char[] b, int sq, boolean byWhite) {
+                  int r0 = sq / 8, c0 = sq % 8;
+                  // пешки
+                  int pr = byWhite ? r0 + 1 : r0 - 1;
+                  char pawn = byWhite ? 'P' : 'p';
+                  if (pr >= 0 && pr < 8) {
+                      if (c0 > 0 && b[pr * 8 + c0 - 1] == pawn) return true;
+                      if (c0 < 7 && b[pr * 8 + c0 + 1] == pawn) return true;
+                  }
+                  char knight = byWhite ? 'N' : 'n';
+                  for (int[] d : KNIGHT) {
+                      int r = r0 + d[0], c = c0 + d[1];
+                      if (r >= 0 && r < 8 && c >= 0 && c < 8 && b[r * 8 + c] == knight) return true;
+                  }
+                  char king = byWhite ? 'K' : 'k';
+                  for (int dr = -1; dr <= 1; dr++) for (int dc = -1; dc <= 1; dc++) {
+                      if (dr == 0 && dc == 0) continue;
+                      int r = r0 + dr, c = c0 + dc;
+                      if (r >= 0 && r < 8 && c >= 0 && c < 8 && b[r * 8 + c] == king) return true;
+                  }
+                  char bishop = byWhite ? 'B' : 'b', rook = byWhite ? 'R' : 'r', queen = byWhite ? 'Q' : 'q';
+                  for (int[] d : DIAG) {
+                      int r = r0 + d[0], c = c0 + d[1];
+                      while (r >= 0 && r < 8 && c >= 0 && c < 8) {
+                          char x = b[r * 8 + c];
+                          if (x != '.') { if (x == bishop || x == queen) return true; break; }
+                          r += d[0]; c += d[1];
+                      }
+                  }
+                  for (int[] d : ORTHO) {
+                      int r = r0 + d[0], c = c0 + d[1];
+                      while (r >= 0 && r < 8 && c >= 0 && c < 8) {
+                          char x = b[r * 8 + c];
+                          if (x != '.') { if (x == rook || x == queen) return true; break; }
+                          r += d[0]; c += d[1];
+                      }
+                  }
+                  return false;
+              }
+
+              static boolean givesCheck(char[] before, String m) {
+                  char mover = before[square(m, 0)];
+                  boolean white = Character.isUpperCase(mover);
+                  char[] after = apply(before, m);
+                  char enemyKing = white ? 'k' : 'K';
+                  for (int i = 0; i < 64; i++) {
+                      if (after[i] == enemyKing) return attacked(after, i, white);
+                  }
+                  return false;
+              }
+
+              // ------------------------------------------------------------ пояснение идеи
+
+              /** Короткое пояснение к ходу: «берёт ладью, шах», «развивает коня», «занимает центр». */
+              static String idea(String m, char[] b) {
+                  int fr = square(m, 0), to = square(m, 2);
+                  char piece = b[fr];
+                  char t = Character.toLowerCase(piece);
+                  boolean white = Character.isUpperCase(piece);
+                  ArrayList<String> list = new ArrayList<>();
+
+                  if (t == 'k' && Math.abs(to - fr) == 2) {
+                      list.add("рокировка — король в безопасности");
+                  } else if (b[to] != '.') {
+                      list.add("берёт " + acc(b[to]));
+                  } else if (t == 'p' && fr % 8 != to % 8) {
+                      list.add("взятие на проходе");
+                  }
+                  if (m.length() == 5) list.add("превращение в " + acc(m.charAt(4)));
+                  if (givesCheck(b, m)) list.add("шах");
+
+                  if (list.isEmpty()) {
+                      int homeRow = white ? 7 : 0;
+                      boolean central = (to % 8 == 3 || to % 8 == 4) && (to / 8 == 3 || to / 8 == 4);
+                      if ((t == 'n' || t == 'b') && fr / 8 == homeRow && to / 8 != homeRow) {
+                          list.add("развивает " + acc(piece));
+                      } else if (central && t == 'p') {
+                          list.add("занимает центр");
+                      } else if (central && t == 'n') {
+                          list.add("конь выходит в центр");
+                      } else if (t == 'q' && fr / 8 == homeRow && to / 8 != homeRow) {
+                          list.add("ферзь выходит в игру");
+                      }
+                  }
+                  return String.join(", ", list);
+              }
+
+              // ------------------------------------------------------------ точность
+
+              static double winPercent(int cp) {
+                  return 50.0 + 50.0 * (2.0 / (1.0 + Math.exp(-0.00368208 * cp)) - 1.0);
+              }
+
+              /** Точность хода по падению шансов на победу (как на lichess), 0..100. */
+              static double accuracy(int bestCp, int afterCp) {
+                  double drop = Math.max(0.0, winPercent(bestCp) - winPercent(afterCp));
+                  double a = 103.1668 * Math.exp(-0.04354 * drop) - 3.1669;
+                  return a < 0 ? 0 : (a > 100 ? 100 : a);
+              }
+
+              static String summary(List<Rec> recs) {
+                  if (recs.isEmpty()) {
+                      return "Пока нет оценённых ходов. Сыграй ход, дождись ответа бота и нажми «Подсказка» — "
+                          + "тогда я оценю твой ход.";
+                  }
+                  double sum = 0;
+                  int good = 0, inacc = 0, mist = 0, blund = 0;
+                  Rec worst = null;
+                  for (Rec r : recs) {
+                      sum += r.accuracy;
+                      if (r.loss <= 30) good++;
+                      else if (r.loss <= 100) inacc++;
+                      else if (r.loss <= 280) mist++;
+                      else blund++;
+                      if (worst == null || r.loss > worst.loss) worst = r;
+                  }
+                  StringBuilder sb = new StringBuilder();
+                  sb.append(String.format(Locale.US, "Итоги партии: ходов оценено %d, точность ≈ %.0f%%.\n",
+                      recs.size(), sum / recs.size()));
+                  sb.append(String.format(Locale.US, "✔ хороших %d · неточностей %d · ошибок %d · грубых %d",
+                      good, inacc, mist, blund));
+                  if (worst != null && worst.loss > 100) {
+                      sb.append(String.format(Locale.US, "\nХудший ход: %s (−%.1f), лучше было %s.",
+                          worst.playedText, Math.min(worst.loss, 2000) / 100.0, worst.bestText));
+                  }
+                  return sb.toString();
+              }
+          }
+          EOF_FILE_13
           mkdir -p "$(dirname app/src/main/java/ru/chesscoach/Engine.java)"
-          cat > app/src/main/java/ru/chesscoach/Engine.java <<'EOF_FILE_13'
+          cat > app/src/main/java/ru/chesscoach/Engine.java <<'EOF_FILE_14'
           // SPDX-License-Identifier: GPL-3.0-or-later
           package ru.chesscoach;
 
@@ -1156,9 +1501,9 @@ jobs:
                   process.destroy();
               }
           }
-          EOF_FILE_13
+          EOF_FILE_14
           mkdir -p "$(dirname app/src/main/java/ru/chesscoach/Vision.java)"
-          cat > app/src/main/java/ru/chesscoach/Vision.java <<'EOF_FILE_14'
+          cat > app/src/main/java/ru/chesscoach/Vision.java <<'EOF_FILE_15'
           // SPDX-License-Identifier: GPL-3.0-or-later
           package ru.chesscoach;
 
@@ -1570,9 +1915,9 @@ jobs:
                   return result;
               }
           }
-          EOF_FILE_14
+          EOF_FILE_15
           mkdir -p "$(dirname app/src/main/java/ru/chesscoach/Marks.java)"
-          cat > app/src/main/java/ru/chesscoach/Marks.java <<'EOF_FILE_15'
+          cat > app/src/main/java/ru/chesscoach/Marks.java <<'EOF_FILE_16'
           // SPDX-License-Identifier: GPL-3.0-or-later
           package ru.chesscoach;
 
@@ -1624,6 +1969,10 @@ jobs:
               private int from = -1, to = -1;       // лучший ход
               private int from2 = -1, to2 = -1;     // запасной ход другой фигурой
 
+              private boolean arrowOn = true;     // false — только клетки (шаг подсказки)
+              private boolean dbg = false;         // режим «Что видит приложение»
+              private char[]  dbgPieces;           // 64 символа в экранном порядке или null
+
               private float appear = 1f;
               private float phase  = 0f;
               private ValueAnimator appearAnim;
@@ -1662,13 +2011,45 @@ jobs:
                   this.to        = to;
                   this.from2     = from2;
                   this.to2       = to2;
+                  this.arrowOn   = true;
+                  this.dbg       = false;
                   startAnims();
+                  invalidate();
+              }
+
+              /** Только подсвеченные клетки без стрелки (второй шаг подсказки). */
+              void showCells(float boardTop, float boardLeft, float cell, int from, int to) {
+                  cancelAnims();
+                  this.boardTop  = boardTop;
+                  this.boardLeft = boardLeft;
+                  this.cell      = cell;
+                  this.from      = from;
+                  this.to        = to;
+                  this.from2     = -1;
+                  this.to2       = -1;
+                  this.arrowOn   = false;
+                  this.dbg       = false;
+                  this.appear    = 1f;
+                  invalidate();
+              }
+
+              /** Показывает найденную рамку доски и распознанные фигуры (pieces — в экранном порядке, может быть null). */
+              void showDebug(float boardTop, float boardLeft, float cell, char[] pieces) {
+                  cancelAnims();
+                  this.boardTop  = boardTop;
+                  this.boardLeft = boardLeft;
+                  this.cell      = cell;
+                  this.from = this.to = this.from2 = this.to2 = -1;
+                  this.dbgPieces = pieces;
+                  this.dbg       = true;
                   invalidate();
               }
 
               void clear() {
                   cancelAnims();
                   from = to = from2 = to2 = -1;
+                  dbg = false;
+                  dbgPieces = null;
                   invalidate();
               }
 
@@ -1766,6 +2147,7 @@ jobs:
               // ---------------------------------------------------------------- рисование
 
               @Override protected void onDraw(Canvas canvas) {
+                  if (dbg) { drawDebug(canvas); return; }
                   if (from < 0 || cell <= 0) return;
                   boolean altOn = settings.altShow && from2 >= 0 && to2 >= 0;
 
@@ -1779,7 +2161,7 @@ jobs:
                           settings.highlightAlpha, settings.highlightStyle, 1f);
                   }
 
-                  if (to < 0) return;
+                  if (to < 0 || !arrowOn) return;
 
                   float alphaMul = fadeIn() * fxAlpha();
                   float grow = settings.animIn >= 2 ? Math.min(appear, 1.08f) : 1f;
@@ -2063,6 +2445,43 @@ jobs:
                   }
               }
 
+              /** Диагностика: рамка доски, сетка и буквы распознанных фигур (заглавные — белые). */
+              private void drawDebug(Canvas canvas) {
+                  if (cell <= 0) return;
+                  float x0 = boardLeft, y0 = boardTop, size = cell * 8f;
+
+                  // сетка
+                  border.setStrokeWidth(1.5f);
+                  border.setColor(Settings.withAlpha(Color.WHITE, 0.35f));
+                  for (int i = 1; i < 8; i++) {
+                      canvas.drawLine(x0 + i * cell, y0, x0 + i * cell, y0 + size, border);
+                      canvas.drawLine(x0, y0 + i * cell, x0 + size, y0 + i * cell, border);
+                  }
+                  // рамка
+                  border.setStrokeWidth(Math.max(4f, cell * 0.04f));
+                  border.setColor(settings.accent | 0xFF000000);
+                  canvas.drawRect(x0, y0, x0 + size, y0 + size, border);
+
+                  if (dbgPieces == null) return;
+                  text.setTextSize(cell * 0.46f);
+                  for (int i = 0; i < 64; i++) {
+                      char c = dbgPieces[i];
+                      if (c == '.' || c == 0) continue;
+                      float cx = x0 + (i % 8 + 0.5f) * cell;
+                      float cy = y0 + (i / 8 + 0.5f) * cell + cell * 0.16f;
+                      String label = String.valueOf(c);
+                      text.setStyle(Paint.Style.STROKE);
+                      text.setStrokeWidth(cell * 0.07f);
+                      text.setColor(0xCC000000);
+                      canvas.drawText(label, cx, cy, text);
+                      text.setStyle(Paint.Style.FILL);
+                      text.setColor(Character.isUpperCase(c) ? 0xFF4DD8FF : 0xFFFFB04D);
+                      canvas.drawText(label, cx, cy, text);
+                  }
+                  text.setStyle(Paint.Style.FILL);
+                  text.setStrokeWidth(0f);
+              }
+
               /** Значок с номером хода у клетки назначения. */
               private void drawBadge(Canvas canvas, int idx, String label, int color, float k) {
                   float cx = boardLeft + (idx % 8 + 1) * cell - cell * 0.20f;
@@ -2101,9 +2520,9 @@ jobs:
                   canvas.drawPath(tipPath, tip);
               }
           }
-          EOF_FILE_15
+          EOF_FILE_16
           mkdir -p "$(dirname app/src/main/java/ru/chesscoach/CoachService.java)"
-          cat > app/src/main/java/ru/chesscoach/CoachService.java <<'EOF_FILE_16'
+          cat > app/src/main/java/ru/chesscoach/CoachService.java <<'EOF_FILE_17'
           // SPDX-License-Identifier: GPL-3.0-or-later
           package ru.chesscoach;
 
@@ -2132,6 +2551,8 @@ jobs:
           import android.os.HandlerThread;
           import android.os.IBinder;
           import android.os.Looper;
+          import android.os.VibrationEffect;
+          import android.os.Vibrator;
           import android.view.Gravity;
           import android.view.MotionEvent;
           import android.view.View;
@@ -2165,6 +2586,9 @@ jobs:
               private static final int CALIBRATE = 0;
               private static final int HINT      = 1;
               private static final int ANSWER    = 2;
+              private static final int DEBUG     = 3;
+              private static final int[] ANALYSIS_MS = {900, 1700, 4000};
+              private static final int[] THINK_SEC   = {0, 5, 10, 20};
 
               private final Settings settings = new Settings();
 
@@ -2177,6 +2601,12 @@ jobs:
               private Engine.Result hint;
               private Engine.Result alt;      // запасной ход другой фигурой
               private int           hintPly = -1;
+              private int           hintStep = 0;      // 0 — подсказка ещё не показана, 1 — фигура, 2 — клетка, 3 — ответ
+              private final ArrayList<Notation.Rec> records = new ArrayList<>();
+              private int           debugToken = 0;
+              private TextView      bubble;
+              private WindowManager.LayoutParams bubbleParams;
+              private boolean       collapsed = false;
 
               private HandlerThread thread;
               private Handler       work;
@@ -2226,7 +2656,7 @@ jobs:
                   0xFF3FA34D, 0xFF2F7DF6, 0xFF9D4EDD, 0xFFFF6B4A, 0xFFE8537A,
                   0xFFD4A537, 0xFF0597A7, 0xFF6B7785, 0xFFE53935, 0xFF26A69A};
               private static final String[] ARROW_STYLE_N   = {"Простая","Контур","Градиент","Линия","Пунктир","Неон"};
-              private static final String[] TAB_N = {"Тема","Стрелка","Клетки","Запасной","Свечение","Анимация","Панель"};
+              private static final String[] TAB_N = {"Тема","Стрелка","Клетки","Запасной","Свечение","Анимация","Панель","Тренер"};
               private int settingsTab = 0;
               private int settingsScrollY = 0;
               private static final float[] CORNER_SCALE = {0.45f, 1f, 1.6f};
@@ -2428,6 +2858,7 @@ jobs:
                   title.setTextColor(Settings.withAlpha(settings.textColor, 0.92f));
                   header.addView(title, new LinearLayout.LayoutParams(
                       0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                  header.addView(iconBtn("—", this::collapsePanel));
                   header.addView(iconBtn("⚙", this::toggleSettings));
                   header.addView(iconBtn("✕", this::stopSelf));
               }
@@ -2695,6 +3126,59 @@ jobs:
                   return d;
               }
 
+              /** Готовые образы: тема, стрелка, подсветка, свечение и анимация одним нажатием. */
+              private void addPresetRow(LinearLayout parent) {
+                  LinearLayout box = new LinearLayout(this);
+                  box.setPadding(0, 0, 0, dp(6));
+                  LinearLayout line = new LinearLayout(this);
+                  for (int i = 0; i < Settings.PRESET_NAMES.length; i++) {
+                      final int idx = i;
+                      int theme = Settings.presetTheme(i);
+                      int bg = Settings.themeBg(theme);
+                      int fg = Settings.textFor(bg);
+
+                      LinearLayout card = new LinearLayout(this);
+                      card.setOrientation(LinearLayout.VERTICAL);
+                      card.setPadding(dp(10), dp(10), dp(10), dp(8));
+                      GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                          new int[]{Settings.mix(bg, Settings.themeAccent(theme), 0.35f), bg});
+                      g.setCornerRadius(dp(14 * CORNER_SCALE[settings.corners]));
+                      g.setStroke(dp(1), Settings.withAlpha(fg, 0.22f));
+                      card.setBackground(g);
+
+                      LinearLayout dots = new LinearLayout(this);
+                      dots.setGravity(Gravity.CENTER_VERTICAL);
+                      dots.addView(dot(Settings.themeAccent(theme), 16, Settings.withAlpha(fg, 0.25f)));
+                      View arrow = dot(Settings.themeArrow(theme), 11, Settings.withAlpha(fg, 0.25f));
+                      ((LinearLayout.LayoutParams) arrow.getLayoutParams()).setMargins(dp(5), 0, 0, 0);
+                      dots.addView(arrow);
+                      card.addView(dots);
+
+                      TextView name = new TextView(this);
+                      name.setText(Settings.PRESET_NAMES[i]);
+                      name.setTextSize(11f);
+                      name.setTypeface(Typeface.DEFAULT_BOLD);
+                      name.setTextColor(fg);
+                      name.setPadding(0, dp(8), 0, 0);
+                      card.addView(name);
+
+                      card.setOnClickListener(vv -> {
+                          settings.applyPreset(idx); settings.save(this);
+                          openPickers.clear();
+                          applySettings(); rebuildSettings();
+                      });
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(96),
+                          LinearLayout.LayoutParams.WRAP_CONTENT);
+                      lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+                      line.addView(card, lp);
+                  }
+                  HorizontalScrollView hsv = new HorizontalScrollView(this);
+                  hsv.setHorizontalScrollBarEnabled(false);
+                  hsv.addView(line);
+                  box.addView(hsv);
+                  parent.addView(box);
+              }
+
               /** Карточки тем с мини-превью: фон панели, акцент, цвет стрелки и название. */
               private void addThemeRow(LinearLayout parent) {
                   LinearLayout box = new LinearLayout(this);
@@ -2810,6 +3294,9 @@ jobs:
 
                   switch (tab) {
                       case 0: { // Тема
+                          section(v, "ГОТОВЫЕ ОБРАЗЫ");
+                          addPresetRow(v);
+                          section(v, "ТЕМА");
                           addThemeRow(v);
                           section(v, "СВОИ ЦВЕТА");
                           addColorRow(v, "Фон панели", PANEL_COLORS, settings.panelBg,
@@ -2911,6 +3398,28 @@ jobs:
                               settings.animSpeed, i -> { settings.animSpeed = i; applySettings(); });
                           break;
                       }
+                      case 7: { // Тренер
+                          addSegRow(v, "Подсказка", new String[]{"Сразу фигура", "По шагам"}, settings.hintSteps,
+                              i -> { settings.hintSteps = i; applySettings(); });
+                          addSegRow(v, "Подумай сам (пауза перед подсказкой)", new String[]{"Нет", "5 с", "10 с", "20 с"},
+                              settings.thinkDelay, i -> { settings.thinkDelay = i; applySettings(); });
+                          addSegRow(v, "Глубина анализа", new String[]{"Быстро", "Обычно", "Глубоко"},
+                              settings.analysisTime, i -> { settings.analysisTime = i; applySettings(); });
+                          addSegRow(v, "Запись ходов", new String[]{"Словами", "К Ф Л С", "N Q R B"},
+                              settings.notation, i -> { settings.notation = i; applySettings(); });
+                          addSegRow(v, "Пояснять идею хода", new String[]{"Вкл", "Выкл"}, settings.showIdea ? 0 : 1,
+                              i -> { settings.showIdea = (i == 0); applySettings(); });
+                          addSegRow(v, "Показывать оценку", new String[]{"Вкл", "Выкл"}, settings.showEval ? 0 : 1,
+                              i -> { settings.showEval = (i == 0); applySettings(); });
+                          addSegRow(v, "Вибрация при подсказке", new String[]{"Выкл", "Вкл"}, settings.vibrate ? 1 : 0,
+                              i -> { settings.vibrate = (i == 1); applySettings(); });
+                          LinearLayout tools = new LinearLayout(this);
+                          tools.setPadding(0, dp(8), 0, dp(2));
+                          actionBtn(tools, "Что видит", () -> capture(DEBUG), 1f, 1);
+                          actionBtn(tools, "Итоги партии", this::showSummary, 1f, 2);
+                          v.addView(tools);
+                          break;
+                      }
                       default: { // Панель
                           addSegRow(v, "Стиль панели", new String[]{"Стекло", "Плоская", "Контур", "Акцент"},
                               settings.panelStyle, i -> { settings.panelStyle = i; applySettings(); });
@@ -2929,7 +3438,81 @@ jobs:
                       say("Чтобы увидеть пример, сначала нажми «Калибровка» на начальной позиции.");
                       return;
                   }
-                  showMarks(52, 36);
+                  showMarks(52, 36, 51, 35);
+              }
+
+              // ================================================================== Свёрнутая панель
+
+              private void collapsePanel() {
+                  if (collapsed || panel == null) return;
+                  if (settingsOpen) hideSettings();
+                  collapsed = true;
+
+                  bubble = new TextView(this);
+                  bubble.setText("♞");
+                  bubble.setGravity(Gravity.CENTER);
+                  bubble.setTextSize(22f);
+                  bubble.setTextColor(settings.onAccent());
+                  GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                      new int[]{Settings.mix(settings.accent, Color.WHITE, 0.18f),
+                                Settings.mix(settings.accent, Color.BLACK, 0.25f)});
+                  g.setShape(GradientDrawable.OVAL);
+                  g.setStroke(dp(2), Settings.withAlpha(Color.WHITE, 0.55f));
+                  bubble.setBackground(g);
+
+                  int size = dp(48);
+                  bubbleParams = new WindowManager.LayoutParams(size, size,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                          | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      PixelFormat.TRANSLUCENT);
+                  bubbleParams.gravity = Gravity.TOP | Gravity.LEFT;
+                  bubbleParams.x = panelParams.x;
+                  bubbleParams.y = panelParams.y;
+
+                  bubble.setOnTouchListener(new View.OnTouchListener() {
+                      int sx, sy; float tx, ty; boolean moved;
+                      @Override public boolean onTouch(View v, MotionEvent e) {
+                          switch (e.getAction()) {
+                              case MotionEvent.ACTION_DOWN:
+                                  sx = bubbleParams.x; sy = bubbleParams.y;
+                                  tx = e.getRawX();    ty = e.getRawY();
+                                  moved = false;
+                                  return true;
+                              case MotionEvent.ACTION_MOVE: {
+                                  float dx = e.getRawX() - tx, dy = e.getRawY() - ty;
+                                  if (Math.abs(dx) > dp(6) || Math.abs(dy) > dp(6)) moved = true;
+                                  if (moved) {
+                                      bubbleParams.x = sx + Math.round(dx);
+                                      bubbleParams.y = sy + Math.round(dy);
+                                      windows.updateViewLayout(bubble, bubbleParams);
+                                  }
+                                  return true;
+                              }
+                              case MotionEvent.ACTION_UP:
+                                  if (!moved) expandPanel();
+                                  return true;
+                              default:
+                                  return true;
+                          }
+                      }
+                  });
+
+                  windows.addView(bubble, bubbleParams);
+                  panel.setVisibility(View.GONE);
+              }
+
+              private void expandPanel() {
+                  if (!collapsed) return;
+                  collapsed = false;
+                  if (bubbleParams != null) {
+                      panelParams.x = Math.max(0, Math.min(width - panelParams.width, bubbleParams.x));
+                      panelParams.y = Math.max(0, bubbleParams.y);
+                  }
+                  try { if (bubble != null) windows.removeView(bubble); } catch (Exception ignored) {}
+                  bubble = null;
+                  panel.setVisibility(View.VISIBLE);
+                  try { windows.updateViewLayout(panel, panelParams); } catch (Exception ignored) {}
               }
 
               private void toggleSettings() {
@@ -3000,6 +3583,16 @@ jobs:
                   showMarks(engineFrom, engineTo, -1, -1);
               }
 
+              private void showCells(int engineFrom, int engineTo) {
+                  final Vision v = vision;
+                  main.post(() -> {
+                      if (!stopped && marks != null && v != null) {
+                          marks.showCells(v.boardTop, v.boardLeft, v.cell,
+                              v.engineToVisual(engineFrom), v.engineToVisual(engineTo));
+                      }
+                  });
+              }
+
               private void showMarks(int engineFrom, int engineTo, int altFrom, int altTo) {
                   final Vision v = vision;
                   main.post(() -> {
@@ -3048,7 +3641,8 @@ jobs:
 
                   main.post(() -> {
                       if (stopped) { busy.set(false); return; }
-                      panel.setVisibility(View.INVISIBLE);
+                      setPanelShown(false);
+                      debugToken++;
                       marks.clear();
                       marks.setVisibility(View.INVISIBLE);
                   });
@@ -3058,7 +3652,7 @@ jobs:
                       Bitmap img = null;
                       try {
                           img = snapshot();
-                          main.post(() -> { if (!stopped) panel.setVisibility(View.VISIBLE); });
+                          main.post(() -> { if (!stopped) setPanelShown(true); });
                           say("Анализирую…");
                           process(img, mode);
 
@@ -3067,7 +3661,7 @@ jobs:
                           if (retryLeft > 0 && (msg.contains("анимации") || msg.contains("Дождись"))) {
                               say("Жду анимации, повторяю...");
                               busy.set(false);
-                              main.post(() -> { if (!stopped) panel.setVisibility(View.VISIBLE); });
+                              main.post(() -> { if (!stopped) setPanelShown(true); });
                               work.postDelayed(() -> captureWithRetry(mode, retryLeft - 1), 1500);
                               return;
                           }
@@ -3088,7 +3682,7 @@ jobs:
                           if (busy.getAndSet(false)) {
                               main.post(() -> {
                                   if (!stopped) {
-                                      panel.setVisibility(View.VISIBLE);
+                                      setPanelShown(true);
                                       marks.setVisibility(View.VISIBLE);
                                   }
                               });
@@ -3097,9 +3691,14 @@ jobs:
                   }, 450);
               }
 
+              private void setPanelShown(boolean on) {
+                  if (panel == null) return;
+                  panel.setVisibility(collapsed ? View.GONE : (on ? View.VISIBLE : View.INVISIBLE));
+              }
+
               private void resetEngine() {
                   if (engine != null) engine.close();
-                  engine = null; hint = null; alt = null; hintPly = -1;
+                  engine = null; hint = null; alt = null; hintPly = -1; hintStep = 0;
               }
 
               // ================================================================== Логика
@@ -3117,7 +3716,9 @@ jobs:
 
                   if (mode == CALIBRATE) {
                       vision = new Vision(image);
-                      history.clear(); board = START.toCharArray(); hint = null; alt = null; hintPly = -1;
+                      history.clear();
+                      synchronized (records) { records.clear(); }
+                      board = START.toCharArray(); hint = null; alt = null; hintPly = -1; hintStep = 0;
                       engine.newGame();
                       String orient = vision.flipped ? "ты играешь чёрными (чёрные снизу)"
                                                      : "ты играешь белыми (белые снизу)";
@@ -3132,6 +3733,10 @@ jobs:
                       throw new IOException(
                           "Сначала нажми «Калибровка» на начальной позиции.");
                   }
+                  if (mode == DEBUG) {
+                      debugBoard(image);
+                      return;
+                  }
 
                   char[] boardBefore = board.clone();
                   List<String> before = new ArrayList<>(history);
@@ -3144,7 +3749,9 @@ jobs:
                   }
 
                   if (hint == null || hintPly != history.size()) {
-                      List<Engine.Result> lines = engine.analyseMulti(history, 1700, 4);
+                      hintStep = 0;
+                      int ms = ANALYSIS_MS[Math.max(0, Math.min(2, settings.analysisTime))];
+                      List<Engine.Result> lines = engine.analyseMulti(history, ms, 4);
                       hint = lines.get(0);
                       alt = pickAlt(lines);
                       hintPly = history.size();
@@ -3155,26 +3762,128 @@ jobs:
                       return;
                   }
 
-                  int from = square(move, 0);
+                  if (hintStep == 0) waitThink();      // «подумай сам» — только перед первой подсказкой
+
+                  List<String> legal = settings.notation == 0 ? null : legalSafe(history);
+                  int from = square(move, 0), toSq = square(move, 2);
+                  String best = fmt(move, board, legal);
+                  String idea = settings.showIdea ? Notation.idea(move, board) : "";
+                  boolean steps = settings.hintSteps == 1;
+
                   if (mode == HINT) {
-                      showMarks(from, -1);
-                      say(feedback + "Подсказка: фигура на " + move.substring(0, 2)
-                          + " (" + name(board[from]) + ").\nКуда её поставить? «Ответ» покажет ход.");
-                  } else {
-                      String altText;
-                      if (alt != null && settings.altShow) {
-                          showMarks(from, square(move, 2), square(alt.move, 0), square(alt.move, 2));
-                          altText = "\nЗапасной ход другой фигурой: " + moveText(alt.move, board)
-                              + notes(alt.move, board) + " (" + evalLine(alt.cp) + ").";
-                      } else if (alt != null) {
-                          showMarks(from, square(move, 2));
-                          altText = "";
+                      if (steps && hintStep >= 1) {
+                          showCells(from, toSq);
+                          hintStep = 2;
+                          say(feedback + "Подсказка 2/2: ходить нужно с " + move.substring(0, 2)
+                              + " на " + move.substring(2, 4)
+                              + ".\n«Ответ» покажет стрелку, оценку и запасной ход.");
                       } else {
-                          showMarks(from, square(move, 2));
-                          altText = "\nДругого хорошего хода другой фигурой нет.";
+                          showMarks(from, -1);
+                          hintStep = 1;
+                          say(feedback + "Подсказка" + (steps ? " 1/2" : "") + ": фигура на "
+                              + move.substring(0, 2) + " (" + name(board[from]) + ")."
+                              + (steps ? "\nНажми «Подсказка» ещё раз — покажу клетку, или «Ответ»."
+                                       : "\nКуда её поставить? «Ответ» покажет ход."));
                       }
-                      say(feedback + "Лучший ход: " + moveText(move, board)
-                          + notes(move, board) + ".\nОценка: " + evalLine(hint.cp) + "." + altText);
+                  } else {
+                      hintStep = 3;
+                      String altText = "";
+                      if (alt != null && settings.altShow) {
+                          showMarks(from, toSq, square(alt.move, 0), square(alt.move, 2));
+                          String altIdea = settings.showIdea ? Notation.idea(alt.move, board) : "";
+                          altText = "\nЗапасной ход другой фигурой: " + fmt(alt.move, board, legal)
+                              + (altIdea.isEmpty() ? "" : " — " + altIdea)
+                              + (settings.showEval ? " (" + evalLine(alt.cp) + ")" : "") + ".";
+                      } else {
+                          showMarks(from, toSq);
+                          if (alt == null) altText = "\nДругого хорошего хода другой фигурой нет.";
+                      }
+                      say(feedback + "Лучший ход: " + best + (idea.isEmpty() ? "" : " — " + idea) + "."
+                          + (settings.showEval ? "\nОценка: " + evalLine(hint.cp) + "." : "") + altText);
+                  }
+                  buzz();
+              }
+
+              // ---------------------------------------------------------------- вспомогательное
+
+              private String fmt(String m, char[] b, List<String> legal) {
+                  if (settings.notation == 0) return Notation.words(m, b);
+                  return Notation.san(m, b, legal, settings.notation);
+              }
+
+              private List<String> legalSafe(List<String> hist) {
+                  try { return engine.legal(hist); } catch (Exception e) { return null; }
+              }
+
+              private void waitThink() throws InterruptedException {
+                  int sec = THINK_SEC[Math.max(0, Math.min(3, settings.thinkDelay))];
+                  for (int s = sec; s > 0 && !stopped; s--) {
+                      say("Подумай сам… подсказка появится через " + s + " с");
+                      Thread.sleep(1000);
+                  }
+              }
+
+              private void buzz() {
+                  if (!settings.vibrate) return;
+                  try {
+                      Vibrator vb = getSystemService(Vibrator.class);
+                      if (vb != null) {
+                          vb.vibrate(VibrationEffect.createOneShot(35, VibrationEffect.DEFAULT_AMPLITUDE));
+                      }
+                  } catch (Exception ignored) {
+                  }
+              }
+
+              /** Режим «Что видит приложение»: рамка найденной доски и буквы распознанных фигур. */
+              private void debugBoard(Bitmap image) {
+                  final Vision v = vision;
+                  showDebugOverlay(null);
+                  char[] seen;
+                  try {
+                      seen = v.read(image);
+                  } catch (IOException e) {
+                      say("Рамка доски показана. Фигуры распознать не удалось: " + e.getMessage());
+                      return;
+                  }
+                  char[] visual = new char[64];
+                  int count = 0;
+                  for (int vi = 0; vi < 64; vi++) {
+                      char c = seen[v.flipped ? 63 - vi : vi];
+                      visual[vi] = c;
+                      if (c != '.') count++;
+                  }
+                  showDebugOverlay(visual);
+                  say("Вижу доску (клетка " + Math.round(v.cell) + " px) и " + count + " фигур. "
+                      + "Голубые буквы — белые фигуры, оранжевые — чёрные. Картинка пропадёт через несколько секунд. "
+                      + "Если буквы не те, сделай скриншот этого кадра.");
+              }
+
+              private void showDebugOverlay(char[] pieces) {
+                  final Vision v = vision;
+                  final int token = ++debugToken;
+                  main.post(() -> {
+                      if (stopped || marks == null || v == null) return;
+                      marks.showDebug(v.boardTop, v.boardLeft, v.cell, pieces);
+                      if (pieces != null) {
+                          main.postDelayed(() -> {
+                              if (!stopped && token == debugToken && marks != null) marks.clear();
+                          }, 9000);
+                      }
+                  });
+              }
+
+              private void showSummary() {
+                  ArrayList<Notation.Rec> copy;
+                  synchronized (records) { copy = new ArrayList<>(records); }
+                  say(Notation.summary(copy));
+              }
+
+              private String accuracyTail() {
+                  synchronized (records) {
+                      if (records.size() < 2) return "";
+                      double sum = 0;
+                      for (Notation.Rec r : records) sum += r.accuracy;
+                      return String.format(Locale.US, "\nТочность партии: %.0f%%", sum / records.size());
                   }
               }
 
@@ -3200,7 +3909,19 @@ jobs:
                   String played = history.get(start);
                   Engine.Result best = (hint != null && hintPly == start)
                       ? hint : engine.analyse(before, 800);
-                  if (played.equals(best.move)) return "✔ Прошлый ход — лучший!\n\n";
+                  List<String> legalBefore = settings.notation == 0 ? null : legalSafe(before);
+                  String playedText = fmt(played, boardBefore, legalBefore);
+                  String bestText = best.move.length() >= 4 ? fmt(best.move, boardBefore, legalBefore) : best.move;
+
+                  Notation.Rec rec = new Notation.Rec();
+                  rec.playedText = playedText;
+                  rec.bestText = bestText;
+
+                  if (played.equals(best.move)) {
+                      rec.loss = 0; rec.accuracy = 100;
+                      synchronized (records) { records.add(rec); }
+                      return "✔ Прошлый ход — лучший!" + accuracyTail() + "\n\n";
+                  }
 
                   ArrayList<String> after = new ArrayList<>(before);
                   after.add(played);
@@ -3208,16 +3929,19 @@ jobs:
                   if (reply.move.equals("(none)")) return "";
 
                   int loss = Math.max(0, best.cp + reply.cp);
+                  rec.loss = loss;
+                  rec.accuracy = Notation.accuracy(best.cp, -reply.cp);
+                  synchronized (records) { records.add(rec); }
+
                   String label = loss <= 30  ? "✔ Хороший ход"
                                : loss <= 100 ? "Неточность"
                                : loss <= 280 ? "Ошибка" : "Грубая ошибка";
-                  String text = "Прошлый: " + played.substring(0, 2) + "→"
-                      + played.substring(2, 4) + ": " + label;
-                  if (loss > 30 && loss < 2000) {
+                  String text = "Прошлый: " + playedText + " — " + label;
+                  if (loss > 30 && loss < 2000 && settings.showEval) {
                       text += String.format(Locale.US, " (−%.1f)", loss / 100.0);
                   }
-                  if (loss > 30) text += "\nЛучше было: " + moveText(best.move, boardBefore);
-                  return text + "\n\n";
+                  if (loss > 30) text += "\nЛучше было: " + bestText;
+                  return text + accuracyTail() + "\n\n";
               }
 
               private static int diff(char[] a, char[] b) {
@@ -3359,11 +4083,13 @@ jobs:
                       catch (Exception ignored) {}
                       try { if (marks != null) windows.removeView(marks); }
                       catch (Exception ignored) {}
+                      try { if (bubble != null) windows.removeView(bubble); }
+                      catch (Exception ignored) {}
                   }
                   super.onDestroy();
               }
           }
-          EOF_FILE_16
+          EOF_FILE_17
 
 
       - name: Build Stockfish 10 for ARM64
