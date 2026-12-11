@@ -127,6 +127,12 @@ jobs:
                       </intent-filter>
                   </activity>
 
+                  <activity
+                      android:name=".SettingsActivity"
+                      android:exported="false"
+                      android:screenOrientation="portrait"
+                      android:theme="@android:style/Theme.Material.NoActionBar"/>
+
                   <service
                       android:name=".CoachService"
                       android:exported="false"
@@ -214,6 +220,11 @@ jobs:
                   stop.setOnClickListener(v -> stopService(new Intent(this, CoachService.class)));
                   root.addView(stop);
 
+                  Button look = new Button(this);
+                  look.setText("Оформление подсказок: стрелки, подсветка, панель");
+                  look.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+                  root.addView(look);
+
                   ScrollView scroll = new ScrollView(this);
                   scroll.addView(root);
                   scroll.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -242,8 +253,304 @@ jobs:
               }
           }
           EOF_FILE_5
+          mkdir -p "$(dirname app/src/main/java/ru/chesscoach/SettingsActivity.java)"
+          cat > app/src/main/java/ru/chesscoach/SettingsActivity.java <<'EOF_FILE_6'
+          // SPDX-License-Identifier: GPL-3.0-or-later
+          package ru.chesscoach;
+
+          import android.app.Activity;
+          import android.graphics.Insets;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.WindowInsets;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import java.util.ArrayList;
+
+          /** Полный экран настроек оформления с живым предпросмотром. */
+          public class SettingsActivity extends Activity {
+              private final Settings st = new Settings();
+              private PreviewBoard preview;
+              private ScrollView scroll;
+              private LinearLayout content;
+              private View panelPrev;
+              private TextView panelPrevStatus;
+              private final ArrayList<Button> panelPrevButtons = new ArrayList<>();
+
+              @Override protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  st.load(this);
+
+                  LinearLayout root = Ui.vbox(this);
+                  root.setBackgroundColor(Ui.BG);
+                  root.setOnApplyWindowInsetsListener((v, insets) -> {
+                      Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                      v.setPadding(0, bars.top, 0, bars.bottom);
+                      return insets;
+                  });
+
+                  LinearLayout header = Ui.hbox(this);
+                  header.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 16), Ui.dp(this, 6));
+                  TextView back = Ui.text(this, "‹", 30, Ui.TEXT, true);
+                  back.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 14), Ui.dp(this, 4));
+                  back.setOnClickListener(v -> finish());
+                  header.addView(back);
+                  header.addView(Ui.text(this, "Оформление подсказок", 20, Ui.TEXT, true));
+                  root.addView(header);
+
+                  // Предпросмотр всегда на виду, пока листаешь настройки
+                  LinearLayout prevCard = Ui.vbox(this);
+                  prevCard.setBackground(Ui.rounded(Ui.CARD, Ui.dp(this, 16)));
+                  prevCard.setPadding(Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 10), Ui.dp(this, 6));
+                  int sw = getResources().getDisplayMetrics().widthPixels;
+                  int sh = getResources().getDisplayMetrics().heightPixels;
+                  int side = Math.min((int) (sw * 0.56f), (int) (sh * 0.26f));
+                  preview = new PreviewBoard(this, st);
+                  LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(side, side);
+                  plp.gravity = Gravity.CENTER_HORIZONTAL;
+                  prevCard.addView(preview, plp);
+                  Ui.chips(this, prevCard, null, Settings.PREVIEW_BOARDS, st.previewBoard,
+                      i -> { st.previewBoard = i; changed(); });
+                  Ui.toggle(this, prevCard, "Этап «только фигура»", st.previewPieceStage,
+                      on -> { st.previewPieceStage = on; changed(); });
+                  LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  cardLp.setMargins(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 8));
+                  root.addView(prevCard, cardLp);
+
+                  scroll = new ScrollView(this);
+                  content = Ui.vbox(this);
+                  content.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 28));
+                  scroll.addView(content);
+                  root.addView(scroll, new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+                  setContentView(root);
+                  buildContent();
+              }
+
+              /** Применить изменение: проверить, сохранить, перерисовать предпросмотр. */
+              private void changed() {
+                  st.sanitize();
+                  st.save(this);
+                  preview.restart();
+                  if (panelPrev != null) Ui.applyPanel(this, panelPrev, panelPrevStatus, panelPrevButtons, st);
+              }
+
+              /** Пересобрать экран (после пресета, сброса или загрузки слота), сохранив прокрутку. */
+              private void rebuild() {
+                  final int y = scroll.getScrollY();
+                  buildContent();
+                  scroll.post(() -> scroll.scrollTo(0, y));
+              }
+
+              private void toast(String s) {
+                  Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+              }
+
+              private void button(LinearLayout parent, String text, View.OnClickListener l) {
+                  Button b = Ui.smallButton(this, text, true, l);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  lp.setMargins(0, Ui.dp(this, 8), 0, 0);
+                  parent.addView(b, lp);
+              }
+
+              private void buildContent() {
+                  content.removeAllViews();
+                  panelPrev = null;
+                  panelPrevButtons.clear();
+                  LinearLayout s;
+
+                  // ---------------------------------------------------------- готовые стили
+                  s = Ui.section(this, content, "Готовые стили");
+                  Ui.chips(this, s, null, Settings.VISUAL_PRESETS, -1, i -> {
+                      st.applyVisualPreset(i);
+                      changed();
+                      rebuild();
+                  });
+                  Ui.hint(this, s, "Нажми на стиль: стрелки, подсветка и метки сразу изменятся. "
+                      + "Каждую деталь можно подправить ниже.");
+
+                  // ---------------------------------------------------------- основная стрелка
+                  s = Ui.section(this, content, "Основная стрелка");
+                  Ui.toggle(this, s, "Показывать стрелку", st.arrowEnabled, on -> { st.arrowEnabled = on; changed(); });
+                  Ui.chips(this, s, "Вид", Settings.ARROW_STYLES, st.arrowStyle, i -> { st.arrowStyle = i; changed(); });
+                  Ui.colorRow(this, s, "Цвет", st.arrowColor, col -> { st.arrowColor = col; changed(); });
+                  Ui.slider(this, s, "Прозрачность", 0.1f, 1f, 0.05f, st.arrowAlpha, "%.0f%%", 100f,
+                      v -> { st.arrowAlpha = v; changed(); });
+                  Ui.slider(this, s, "Толщина", 0.03f, 0.32f, 0.01f, st.arrowWidthFrac, "%.0f%%", 100f,
+                      v -> { st.arrowWidthFrac = v; changed(); });
+                  Ui.slider(this, s, "Размер наконечника", 0.06f, 0.42f, 0.01f, st.arrowTipFrac, "%.0f%%", 100f,
+                      v -> { st.arrowTipFrac = v; changed(); });
+                  Ui.slider(this, s, "Ширина наконечника", 0.5f, 1.8f, 0.05f, st.arrowHeadWidth, "%.2f×", 1f,
+                      v -> { st.arrowHeadWidth = v; changed(); });
+                  Ui.slider(this, s, "Отступ от начальной клетки", 0f, 0.45f, 0.01f, st.arrowStartInset, "%.0f%%", 100f,
+                      v -> { st.arrowStartInset = v; changed(); });
+                  Ui.slider(this, s, "Отступ у конечной клетки", 0f, 0.45f, 0.01f, st.arrowEndInset, "%.0f%%", 100f,
+                      v -> { st.arrowEndInset = v; changed(); });
+                  Ui.toggle(this, s, "Ход коня «уголком»", st.arrowKnightL, on -> { st.arrowKnightL = on; changed(); });
+                  Ui.toggle(this, s, "Плавное появление стрелки", st.arrowAnimate, on -> { st.arrowAnimate = on; changed(); });
+                  Ui.toggle(this, s, "Градиент вдоль стрелки", st.arrowGradient, on -> { st.arrowGradient = on; changed(); });
+                  Ui.colorRow(this, s, "Второй цвет градиента", st.arrowColor2, col -> { st.arrowColor2 = col; changed(); });
+                  Ui.toggle(this, s, "Обводка", st.arrowOutline, on -> { st.arrowOutline = on; changed(); });
+                  Ui.colorRow(this, s, "Цвет обводки", st.arrowOutlineColor, col -> { st.arrowOutlineColor = col; changed(); });
+                  Ui.slider(this, s, "Толщина обводки", 0.005f, 0.09f, 0.005f, st.arrowOutlineWidth, "%.1f%%", 100f,
+                      v -> { st.arrowOutlineWidth = v; changed(); });
+                  Ui.toggle(this, s, "Свечение", st.arrowGlow, on -> { st.arrowGlow = on; changed(); });
+                  Ui.colorRow(this, s, "Цвет свечения", st.arrowGlowColor, col -> { st.arrowGlowColor = col; changed(); });
+                  Ui.slider(this, s, "Размер свечения", 0.02f, 0.25f, 0.01f, st.arrowGlowSize, "%.0f%%", 100f,
+                      v -> { st.arrowGlowSize = v; changed(); });
+                  Ui.slider(this, s, "Сила свечения", 0.1f, 1f, 0.05f, st.arrowGlowStrength, "%.0f%%", 100f,
+                      v -> { st.arrowGlowStrength = v; changed(); });
+                  Ui.toggle(this, s, "Точка в начале стрелки", st.arrowStartDot, on -> { st.arrowStartDot = on; changed(); });
+                  Ui.slider(this, s, "Размер точки", 0.04f, 0.3f, 0.01f, st.arrowDotSize, "%.0f%%", 100f,
+                      v -> { st.arrowDotSize = v; changed(); });
+
+                  // ---------------------------------------------------------- запасные ходы
+                  s = Ui.section(this, content, "Запасные ходы");
+                  Ui.chips(this, s, "Сколько запасных ходов показывать", new String[]{"Нет", "1", "2"}, st.altCount,
+                      i -> { st.altCount = i; changed(); });
+                  Ui.hint(this, s, "Запасные ходы показываются после нажатия «Ответ». Чем больше ходов, "
+                      + "тем дольше думает движок.");
+                  Ui.colorRow(this, s, "Цвет 2-го хода", st.alt1Color, col -> { st.alt1Color = col; changed(); });
+                  Ui.colorRow(this, s, "Цвет 3-го хода", st.alt2Color, col -> { st.alt2Color = col; changed(); });
+                  Ui.slider(this, s, "Прозрачность", 0.1f, 1f, 0.05f, st.altAlpha, "%.0f%%", 100f,
+                      v -> { st.altAlpha = v; changed(); });
+                  Ui.slider(this, s, "Толщина относительно основной", 0.3f, 1f, 0.05f, st.altWidthScale, "%.0f%%", 100f,
+                      v -> { st.altWidthScale = v; changed(); });
+                  Ui.toggle(this, s, "Рисовать пунктиром", st.altDashed, on -> { st.altDashed = on; changed(); });
+
+                  // ---------------------------------------------------------- подсветка клеток
+                  s = Ui.section(this, content, "Подсветка клеток");
+                  Ui.toggle(this, s, "Показывать подсветку", st.showHighlight, on -> { st.showHighlight = on; changed(); });
+                  Ui.chips(this, s, "Исходная клетка: вид", Settings.HL_STYLES, st.fromStyle, i -> { st.fromStyle = i; changed(); });
+                  Ui.colorRow(this, s, "Исходная клетка: цвет", st.fromColor, col -> { st.fromColor = col; changed(); });
+                  Ui.chips(this, s, "Конечная клетка: вид", Settings.HL_STYLES, st.toStyle, i -> { st.toStyle = i; changed(); });
+                  Ui.colorRow(this, s, "Конечная клетка: цвет", st.toColor, col -> { st.toColor = col; changed(); });
+                  Ui.slider(this, s, "Прозрачность", 0.05f, 1f, 0.05f, st.highlightAlpha, "%.0f%%", 100f,
+                      v -> { st.highlightAlpha = v; changed(); });
+                  Ui.slider(this, s, "Толщина рамки", 0.01f, 0.2f, 0.01f, st.borderWidthFrac, "%.0f%%", 100f,
+                      v -> { st.borderWidthFrac = v; changed(); });
+                  Ui.slider(this, s, "Скругление углов", 0f, 0.5f, 0.02f, st.cornerRadius, "%.0f%%", 100f,
+                      v -> { st.cornerRadius = v; changed(); });
+                  Ui.slider(this, s, "Отступ внутрь клетки", 0f, 0.2f, 0.01f, st.highlightInset, "%.0f%%", 100f,
+                      v -> { st.highlightInset = v; changed(); });
+                  Ui.toggle(this, s, "Пульсация", st.highlightPulse, on -> { st.highlightPulse = on; changed(); });
+                  Ui.slider(this, s, "Скорость пульсации", 0.3f, 3f, 0.1f, st.pulseSpeed, "%.1f×", 1f,
+                      v -> { st.pulseSpeed = v; changed(); });
+
+                  // ---------------------------------------------------------- метка
+                  s = Ui.section(this, content, "Метка у конца стрелки");
+                  Ui.chips(this, s, "Что показывать", Settings.BADGE_MODES, st.badgeMode, i -> { st.badgeMode = i; changed(); });
+                  Ui.colorRow(this, s, "Цвет фона метки", st.badgeColor, col -> { st.badgeColor = col; changed(); });
+                  Ui.colorRow(this, s, "Цвет текста метки", st.badgeTextColor, col -> { st.badgeTextColor = col; changed(); });
+                  Ui.slider(this, s, "Размер метки", 0.12f, 0.4f, 0.01f, st.badgeSize, "%.0f%%", 100f,
+                      v -> { st.badgeSize = v; changed(); });
+
+                  // ---------------------------------------------------------- панель
+                  s = Ui.section(this, content, "Плавающая панель");
+                  panelPrevButtons.clear();
+                  LinearLayout pp = Ui.vbox(this);
+                  pp.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
+                  panelPrevStatus = Ui.text(this, "Лучший ход: Конь g1 → f3.\nОценка: небольшое преимущество (+0.3).",
+                      13, Ui.TEXT, false);
+                  pp.addView(panelPrevStatus);
+                  LinearLayout btnRow = Ui.hbox(this);
+                  for (String name : new String[]{"Калибровка", "Подсказка", "Ответ"}) {
+                      Button b = new Button(this);
+                      b.setText(name);
+                      b.setAllCaps(false);
+                      b.setTextSize(11);
+                      b.setMinWidth(0);
+                      btnRow.addView(b, new LinearLayout.LayoutParams(0, Ui.dp(this, 44), 1f));
+                      panelPrevButtons.add(b);
+                  }
+                  pp.addView(btnRow);
+                  panelPrev = pp;
+                  LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  ppLp.setMargins(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+                  s.addView(pp, ppLp);
+                  Ui.applyPanel(this, pp, panelPrevStatus, panelPrevButtons, st);
+
+                  Ui.chips(this, s, "Готовые темы панели", Settings.PANEL_THEMES, -1, i -> {
+                      st.applyPanelTheme(i);
+                      changed();
+                      rebuild();
+                  });
+                  Ui.colorRow(this, s, "Цвет панели", st.panelColor, col -> { st.panelColor = col; changed(); });
+                  Ui.colorRow(this, s, "Цвет текста", st.panelTextColor, col -> { st.panelTextColor = col; changed(); });
+                  Ui.colorRow(this, s, "Цвет кнопок", st.buttonColor, col -> { st.buttonColor = col; changed(); });
+                  Ui.colorRow(this, s, "Цвет текста кнопок", st.buttonTextColor, col -> { st.buttonTextColor = col; changed(); });
+                  Ui.slider(this, s, "Прозрачность панели", 0.2f, 1f, 0.05f, st.panelAlpha, "%.0f%%", 100f,
+                      v -> { st.panelAlpha = v; changed(); });
+                  Ui.slider(this, s, "Скругление панели", 0f, 32f, 1f, st.panelRadius, "%.0f dp", 1f,
+                      v -> { st.panelRadius = Math.round(v); changed(); });
+                  Ui.slider(this, s, "Скругление кнопок", 0f, 28f, 1f, st.buttonRadius, "%.0f dp", 1f,
+                      v -> { st.buttonRadius = Math.round(v); changed(); });
+                  Ui.slider(this, s, "Размер текста", 10f, 22f, 1f, st.panelTextSize, "%.0f sp", 1f,
+                      v -> { st.panelTextSize = v; changed(); });
+                  Ui.slider(this, s, "Ширина панели", 55f, 100f, 5f, st.panelWidthPct, "%.0f%%", 1f,
+                      v -> { st.panelWidthPct = Math.round(v); changed(); });
+
+                  // ---------------------------------------------------------- поведение
+                  s = Ui.section(this, content, "Поведение");
+                  Ui.toggle(this, s, "«Подсказка» сначала показывает только фигуру", st.hintPieceFirst,
+                      on -> { st.hintPieceFirst = on; changed(); });
+                  Ui.slider(this, s, "Время на обдумывание хода", 0.5f, 5f, 0.1f, st.thinkMs / 1000f, "%.1f с", 1f,
+                      v -> { st.thinkMs = Math.round(v * 1000f); changed(); });
+                  Ui.slider(this, s, "Скрывать подсказку через (0 — не скрывать)", 0f, 60f, 1f, st.autoHideSec, "%.0f с", 1f,
+                      v -> { st.autoHideSec = Math.round(v); changed(); });
+                  Ui.toggle(this, s, "Показывать оценку позиции", st.showEval, on -> { st.showEval = on; changed(); });
+                  Ui.toggle(this, s, "Разбирать мой прошлый ход", st.showReview, on -> { st.showReview = on; changed(); });
+                  Ui.toggle(this, s, "Пометки хода (берёт, рокировка…)", st.showNotes, on -> { st.showNotes = on; changed(); });
+
+                  // ---------------------------------------------------------- мои стили
+                  s = Ui.section(this, content, "Мои стили");
+                  Ui.hint(this, s, "Сохрани текущие настройки в один из трёх слотов и возвращайся к ним в любой момент.");
+                  for (int i = 1; i <= 3; i++) {
+                      final int slot = i;
+                      final boolean has = Settings.hasSlot(this, slot);
+                      LinearLayout row = Ui.hbox(this);
+                      row.setPadding(0, Ui.dp(this, 8), 0, 0);
+                      TextView l = Ui.text(this, "Мой стиль " + slot + (has ? "" : " (пусто)"), 14, Ui.TEXT, false);
+                      row.addView(l, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                      Button save = Ui.smallButton(this, "Сохранить", true, v -> {
+                          st.saveSlot(this, slot);
+                          toast("Сохранено в слот " + slot);
+                          rebuild();
+                      });
+                      Button load = Ui.smallButton(this, "Загрузить", has, v -> {
+                          if (st.loadSlot(this, slot)) {
+                              changed();
+                              toast("Загружен стиль " + slot);
+                              rebuild();
+                          }
+                      });
+                      LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                      gap.setMargins(0, 0, Ui.dp(this, 8), 0);
+                      row.addView(save, gap);
+                      row.addView(load);
+                      s.addView(row);
+                  }
+
+                  // ---------------------------------------------------------- сброс
+                  s = Ui.section(this, content, "Сброс");
+                  button(s, "Сбросить стрелки и подсветку", v -> { st.resetVisual(); changed(); rebuild(); toast("Оформление сброшено"); });
+                  button(s, "Сбросить панель", v -> { st.resetPanel(); changed(); rebuild(); toast("Панель сброшена"); });
+                  button(s, "Сбросить поведение", v -> { st.resetBehavior(); changed(); rebuild(); toast("Поведение сброшено"); });
+                  button(s, "Сбросить всё", v -> { st.reset(); changed(); rebuild(); toast("Все настройки сброшены"); });
+              }
+          }
+          EOF_FILE_6
           mkdir -p "$(dirname app/src/main/java/ru/chesscoach/Settings.java)"
-          cat > app/src/main/java/ru/chesscoach/Settings.java <<'EOF_FILE_6'
+          cat > app/src/main/java/ru/chesscoach/Settings.java <<'EOF_FILE_7'
           // SPDX-License-Identifier: GPL-3.0-or-later
           package ru.chesscoach;
 
@@ -251,96 +558,1379 @@ jobs:
           import android.content.SharedPreferences;
           import android.graphics.Color;
 
-          /** Настройки внешнего вида подсказок. Сохраняются в SharedPreferences. */
+          import java.lang.reflect.Field;
+          import java.lang.reflect.Modifier;
+          import java.util.Arrays;
+          import java.util.HashMap;
+          import java.util.Map;
+
+          /**
+           * Все настройки оформления и поведения. Хранятся одной строкой в SharedPreferences,
+           * поэтому новые параметры не ломают старые сохранения.
+           */
           class Settings {
-              private static final String PREFS = "chesscoach_prefs";
+              static final String PREFS = "chesscoach_prefs";
+              private static final String KEY_ALL = "all_v2";
 
-              // Стрелка
-              int   arrowColor       = Color.rgb(76, 175, 80);
-              float arrowAlpha       = 0.75f;
-              float arrowWidthFrac   = 0.14f;   // доля от cell
-              float arrowTipFrac     = 0.18f;   // радиус наконечника, доля от cell
+              // ------------------------------------------------------------ списки названий
+              static final int ARROW_BLOCK = 0, ARROW_LINE = 1, ARROW_V = 2, ARROW_DASH = 3, ARROW_DOUBLE = 4;
+              static final String[] ARROW_STYLES = {"Блочная", "Линия", "V‑стрелка", "Пунктир", "Двойная"};
 
-              // Подсветка клеток
-              boolean showHighlight  = true;
-              int   fromColor        = Color.rgb(255, 193, 7);
-              int   toColor          = Color.rgb(76, 175, 80);
-              float highlightAlpha   = 0.43f;
-              float borderWidthFrac  = 0.06f;
+              static final int HL_FILL = 0, HL_BORDER = 1, HL_BOTH = 2, HL_CORNERS = 3, HL_RING = 4, HL_DOT = 5, HL_GLOW = 6;
+              static final String[] HL_STYLES = {"Заливка", "Рамка", "Заливка+рамка", "Уголки", "Кольцо", "Точка", "Свечение"};
 
-              // Панель
-              float panelAlpha       = 1.0f;
+              static final String[] BADGE_MODES = {"Нет", "Номер", "Оценка", "Ход"};
 
-              // ---------- вспомогательные цвета с альфой ----------
+              static final String[] VISUAL_PRESETS = {"Классика", "Lichess", "Chess.com", "Неон", "Минимализм",
+                  "Контраст", "Закат", "Лёд", "Тренер"};
+              static final String[] PANEL_THEMES = {"Тёмная", "Светлая", "Полночь", "Лес", "Закат", "Контраст"};
+              static final String[] PREVIEW_BOARDS = {"Зелёная", "Дерево", "Синяя", "Серая"};
 
-              int arrowPaint() {
-                  return withAlpha(arrowColor, arrowAlpha);
-              }
-              int fromFill() {
-                  return withAlpha(fromColor, highlightAlpha);
-              }
-              int toFill() {
-                  return withAlpha(toColor, highlightAlpha);
-              }
+              // ------------------------------------------------------------ основная стрелка
+              boolean arrowEnabled   = true;
+              int     arrowStyle     = ARROW_LINE;
+              int     arrowColor     = Color.rgb(76, 175, 80);
+              boolean arrowGradient  = false;
+              int     arrowColor2    = Color.rgb(0, 200, 255);
+              float   arrowAlpha     = 0.75f;
+              float   arrowWidthFrac = 0.14f;   // толщина, доля клетки
+              float   arrowTipFrac   = 0.18f;   // размер наконечника, доля клетки
+              float   arrowHeadWidth = 1.0f;    // ширина наконечника относительно обычной
+              float   arrowStartInset = 0f;     // отступ от центра исходной клетки
+              float   arrowEndInset   = 0f;     // отступ от центра конечной клетки
+              boolean arrowKnightL   = true;    // ход коня «уголком»
+              boolean arrowAnimate   = true;    // стрелка «вырастает»
+              boolean arrowOutline   = false;
+              int     arrowOutlineColor = Color.rgb(0, 0, 0);
+              float   arrowOutlineWidth = 0.025f;
+              boolean arrowGlow      = false;
+              int     arrowGlowColor = Color.rgb(76, 175, 80);
+              float   arrowGlowSize  = 0.10f;
+              float   arrowGlowStrength = 0.6f;
+              boolean arrowStartDot  = false;
+              float   arrowDotSize   = 0.10f;
+
+              // ------------------------------------------------------------ альтернативные ходы
+              int     altCount   = 0;           // 0..2
+              int     alt1Color  = Color.rgb(33, 150, 243);
+              int     alt2Color  = Color.rgb(255, 152, 0);
+              float   altAlpha   = 0.55f;
+              float   altWidthScale = 0.7f;
+              boolean altDashed  = false;
+
+              // ------------------------------------------------------------ подсветка клеток
+              boolean showHighlight = true;
+              int     fromStyle  = HL_BOTH;
+              int     toStyle    = HL_BOTH;
+              int     fromColor  = Color.rgb(255, 193, 7);
+              int     toColor    = Color.rgb(76, 175, 80);
+              float   highlightAlpha  = 0.43f;
+              float   borderWidthFrac = 0.06f;
+              float   cornerRadius    = 0f;     // скругление, доля клетки
+              float   highlightInset  = 0f;     // отступ внутрь клетки
+              boolean highlightPulse  = false;
+              float   pulseSpeed      = 1.0f;
+
+              // ------------------------------------------------------------ метка на конце стрелки
+              int     badgeMode  = 0;
+              int     badgeColor = Color.rgb(30, 33, 36);
+              int     badgeTextColor = Color.rgb(255, 255, 255);
+              float   badgeSize  = 0.20f;
+
+              // ------------------------------------------------------------ панель
+              int     panelColor = Color.rgb(35, 38, 42);
+              float   panelAlpha = 1.0f;
+              int     panelRadius = 10;         // dp
+              int     panelTextColor = Color.rgb(255, 255, 255);
+              float   panelTextSize = 13f;      // sp
+              int     panelWidthPct = 100;
+              int     buttonColor = Color.rgb(215, 219, 221);
+              int     buttonTextColor = Color.rgb(30, 33, 36);
+              int     buttonRadius = 8;         // dp
+
+              // ------------------------------------------------------------ поведение
+              int     thinkMs = 1500;
+              int     autoHideSec = 0;
+              boolean hintPieceFirst = true;
+              boolean showEval = true;
+              boolean showReview = true;
+              boolean showNotes = true;
+
+              // ------------------------------------------------------------ предпросмотр
+              int     previewBoard = 0;
+              boolean previewPieceStage = false;
+
+              // ============================================================ утилиты цвета
 
               static int withAlpha(int rgb, float alpha) {
-                  return Color.argb(clamp(Math.round(alpha * 255)),
-                      Color.red(rgb), Color.green(rgb), Color.blue(rgb));
-              }
-              private static int clamp(int v) {
-                  return v < 0 ? 0 : (v > 255 ? 255 : v);
+                  int a = Math.round(alpha * 255);
+                  a = a < 0 ? 0 : (a > 255 ? 255 : a);
+                  return Color.argb(a, Color.red(rgb), Color.green(rgb), Color.blue(rgb));
               }
 
-              // ---------- сохранение / загрузка ----------
+              // ============================================================ сохранение
 
               void save(Context ctx) {
-                  SharedPreferences.Editor ed =
-                      ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
-                  ed.putInt("arrowColor",   arrowColor);
-                  ed.putFloat("arrowAlpha", arrowAlpha);
-                  ed.putFloat("arrowW",     arrowWidthFrac);
-                  ed.putFloat("arrowTip",   arrowTipFrac);
-                  ed.putBoolean("showHi",   showHighlight);
-                  ed.putInt("fromColor",    fromColor);
-                  ed.putInt("toColor",      toColor);
-                  ed.putFloat("hiAlpha",    highlightAlpha);
-                  ed.putFloat("borderW",    borderWidthFrac);
-                  ed.putFloat("panelAlpha", panelAlpha);
-                  ed.apply();
+                  ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ALL, serialize()).apply();
               }
 
               void load(Context ctx) {
                   reset();
                   SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-                  if (!p.contains("arrowColor")) return;
-                  arrowColor      = p.getInt("arrowColor",   arrowColor);
+                  String all = p.getString(KEY_ALL, null);
+                  if (all != null) { deserialize(all); return; }
+                  if (!p.contains("arrowColor")) return;          // сохранений нет
+                  // старый формат первых версий
+                  arrowColor      = p.getInt("arrowColor", arrowColor);
                   arrowAlpha      = p.getFloat("arrowAlpha", arrowAlpha);
-                  arrowWidthFrac  = p.getFloat("arrowW",     arrowWidthFrac);
-                  arrowTipFrac    = p.getFloat("arrowTip",   arrowTipFrac);
-                  showHighlight   = p.getBoolean("showHi",   showHighlight);
-                  fromColor       = p.getInt("fromColor",    fromColor);
-                  toColor         = p.getInt("toColor",      toColor);
-                  highlightAlpha  = p.getFloat("hiAlpha",    highlightAlpha);
-                  borderWidthFrac = p.getFloat("borderW",    borderWidthFrac);
+                  arrowWidthFrac  = p.getFloat("arrowW", arrowWidthFrac);
+                  arrowTipFrac    = p.getFloat("arrowTip", arrowTipFrac);
+                  showHighlight   = p.getBoolean("showHi", showHighlight);
+                  fromColor       = p.getInt("fromColor", fromColor);
+                  toColor         = p.getInt("toColor", toColor);
+                  highlightAlpha  = p.getFloat("hiAlpha", highlightAlpha);
+                  borderWidthFrac = p.getFloat("borderW", borderWidthFrac);
                   panelAlpha      = p.getFloat("panelAlpha", panelAlpha);
+                  sanitize();
               }
 
+              /** Слоты «Мой стиль 1..3». */
+              boolean saveSlot(Context ctx, int slot) {
+                  return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                      .putString("slot" + slot, serialize()).commit();
+              }
+
+              boolean loadSlot(Context ctx, int slot) {
+                  String s = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("slot" + slot, null);
+                  if (s == null) return false;
+                  int keepBoard = previewBoard;
+                  deserialize(s);
+                  previewBoard = keepBoard;
+                  return true;
+              }
+
+              static boolean hasSlot(Context ctx, int slot) {
+                  return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("slot" + slot, null) != null;
+              }
+
+              private Field[] fields() {
+                  Field[] all = Settings.class.getDeclaredFields();
+                  java.util.ArrayList<Field> out = new java.util.ArrayList<>();
+                  for (Field f : all) {
+                      int m = f.getModifiers();
+                      if (Modifier.isStatic(m) || Modifier.isFinal(m)) continue;
+                      Class<?> t = f.getType();
+                      if (t == int.class || t == float.class || t == boolean.class) out.add(f);
+                  }
+                  Field[] arr = out.toArray(new Field[0]);
+                  Arrays.sort(arr, (a, b) -> a.getName().compareTo(b.getName()));
+                  return arr;
+              }
+
+              String serialize() {
+                  StringBuilder sb = new StringBuilder();
+                  try {
+                      for (Field f : fields()) {
+                          f.setAccessible(true);
+                          sb.append(f.getName()).append('=').append(String.valueOf(f.get(this))).append(';');
+                      }
+                  } catch (IllegalAccessException ignored) {}
+                  return sb.toString();
+              }
+
+              void deserialize(String data) {
+                  Map<String, String> map = new HashMap<>();
+                  for (String part : data.split(";")) {
+                      int i = part.indexOf('=');
+                      if (i > 0) map.put(part.substring(0, i), part.substring(i + 1));
+                  }
+                  for (Field f : fields()) {
+                      String v = map.get(f.getName());
+                      if (v == null) continue;
+                      try {
+                          f.setAccessible(true);
+                          Class<?> t = f.getType();
+                          if (t == int.class) f.setInt(this, Integer.parseInt(v));
+                          else if (t == float.class) f.setFloat(this, Float.parseFloat(v));
+                          else f.setBoolean(this, Boolean.parseBoolean(v));
+                      } catch (Exception ignored) {}
+                  }
+                  sanitize();
+              }
+
+              private static float cf(float v, float lo, float hi) {
+                  if (Float.isNaN(v)) return lo;
+                  return v < lo ? lo : (v > hi ? hi : v);
+              }
+              private static int ci(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+              /** Приводит значения к допустимым диапазонам (защита от испорченных данных). */
+              void sanitize() {
+                  arrowStyle = ci(arrowStyle, 0, ARROW_STYLES.length - 1);
+                  arrowAlpha = cf(arrowAlpha, 0.1f, 1f);
+                  arrowWidthFrac = cf(arrowWidthFrac, 0.03f, 0.32f);
+                  arrowTipFrac = cf(arrowTipFrac, 0.06f, 0.42f);
+                  arrowHeadWidth = cf(arrowHeadWidth, 0.5f, 1.8f);
+                  arrowStartInset = cf(arrowStartInset, 0f, 0.45f);
+                  arrowEndInset = cf(arrowEndInset, 0f, 0.45f);
+                  arrowOutlineWidth = cf(arrowOutlineWidth, 0.005f, 0.09f);
+                  arrowGlowSize = cf(arrowGlowSize, 0.02f, 0.25f);
+                  arrowGlowStrength = cf(arrowGlowStrength, 0.1f, 1f);
+                  arrowDotSize = cf(arrowDotSize, 0.04f, 0.3f);
+                  altCount = ci(altCount, 0, 2);
+                  altAlpha = cf(altAlpha, 0.1f, 1f);
+                  altWidthScale = cf(altWidthScale, 0.3f, 1f);
+                  fromStyle = ci(fromStyle, 0, HL_STYLES.length - 1);
+                  toStyle = ci(toStyle, 0, HL_STYLES.length - 1);
+                  highlightAlpha = cf(highlightAlpha, 0.05f, 1f);
+                  borderWidthFrac = cf(borderWidthFrac, 0.01f, 0.2f);
+                  cornerRadius = cf(cornerRadius, 0f, 0.5f);
+                  highlightInset = cf(highlightInset, 0f, 0.2f);
+                  pulseSpeed = cf(pulseSpeed, 0.3f, 3f);
+                  badgeMode = ci(badgeMode, 0, BADGE_MODES.length - 1);
+                  badgeSize = cf(badgeSize, 0.12f, 0.4f);
+                  panelAlpha = cf(panelAlpha, 0.2f, 1f);
+                  panelRadius = ci(panelRadius, 0, 32);
+                  panelTextSize = cf(panelTextSize, 10f, 22f);
+                  panelWidthPct = ci(panelWidthPct, 55, 100);
+                  buttonRadius = ci(buttonRadius, 0, 28);
+                  thinkMs = ci(thinkMs, 300, 8000);
+                  autoHideSec = ci(autoHideSec, 0, 120);
+                  previewBoard = ci(previewBoard, 0, PREVIEW_BOARDS.length - 1);
+              }
+
+              // ============================================================ сбросы и пресеты
+
               void reset() {
-                  arrowColor      = Color.rgb(76, 175, 80);
-                  arrowAlpha      = 0.75f;
-                  arrowWidthFrac  = 0.14f;
-                  arrowTipFrac    = 0.18f;
-                  showHighlight   = true;
-                  fromColor       = Color.rgb(255, 193, 7);
-                  toColor         = Color.rgb(76, 175, 80);
-                  highlightAlpha  = 0.43f;
-                  borderWidthFrac = 0.06f;
-                  panelAlpha      = 1.0f;
+                  resetVisual();
+                  resetPanel();
+                  resetBehavior();
+                  previewBoard = 0;
+                  previewPieceStage = false;
+              }
+
+              void resetBehavior() {
+                  thinkMs = 1500; autoHideSec = 0; hintPieceFirst = true;
+                  showEval = true; showReview = true; showNotes = true;
+              }
+
+              void resetPanel() {
+                  panelColor = Color.rgb(35, 38, 42); panelAlpha = 1f; panelRadius = 10;
+                  panelTextColor = Color.rgb(255, 255, 255); panelTextSize = 13f; panelWidthPct = 100;
+                  buttonColor = Color.rgb(215, 219, 221); buttonTextColor = Color.rgb(30, 33, 36); buttonRadius = 8;
+              }
+
+              /** Сбрасывает стрелки, подсветку и метки к «Классике». */
+              void resetVisual() {
+                  arrowEnabled = true; arrowStyle = ARROW_LINE; arrowColor = Color.rgb(76, 175, 80);
+                  arrowGradient = false; arrowColor2 = Color.rgb(0, 200, 255); arrowAlpha = 0.75f;
+                  arrowWidthFrac = 0.14f; arrowTipFrac = 0.18f; arrowHeadWidth = 1f;
+                  arrowStartInset = 0f; arrowEndInset = 0f; arrowKnightL = true; arrowAnimate = true;
+                  arrowOutline = false; arrowOutlineColor = Color.rgb(0, 0, 0); arrowOutlineWidth = 0.025f;
+                  arrowGlow = false; arrowGlowColor = Color.rgb(76, 175, 80); arrowGlowSize = 0.10f; arrowGlowStrength = 0.6f;
+                  arrowStartDot = false; arrowDotSize = 0.10f;
+                  altCount = 0; alt1Color = Color.rgb(33, 150, 243); alt2Color = Color.rgb(255, 152, 0);
+                  altAlpha = 0.55f; altWidthScale = 0.7f; altDashed = false;
+                  showHighlight = true; fromStyle = HL_BOTH; toStyle = HL_BOTH;
+                  fromColor = Color.rgb(255, 193, 7); toColor = Color.rgb(76, 175, 80);
+                  highlightAlpha = 0.43f; borderWidthFrac = 0.06f; cornerRadius = 0f; highlightInset = 0f;
+                  highlightPulse = false; pulseSpeed = 1f;
+                  badgeMode = 0; badgeColor = Color.rgb(30, 33, 36); badgeTextColor = Color.rgb(255, 255, 255); badgeSize = 0.20f;
+              }
+
+              void applyVisualPreset(int idx) {
+                  resetVisual();
+                  switch (idx) {
+                      case 1: // Lichess
+                          arrowStyle = ARROW_BLOCK; arrowColor = Color.rgb(21, 120, 27); arrowAlpha = 0.80f;
+                          arrowWidthFrac = 0.16f; arrowTipFrac = 0.20f; arrowGlowColor = arrowColor;
+                          fromStyle = HL_FILL; toStyle = HL_FILL;
+                          fromColor = Color.rgb(155, 199, 0); toColor = Color.rgb(155, 199, 0); highlightAlpha = 0.41f;
+                          break;
+                      case 2: // Chess.com
+                          arrowStyle = ARROW_BLOCK; arrowColor = Color.rgb(255, 170, 0); arrowAlpha = 0.85f;
+                          arrowWidthFrac = 0.15f; arrowTipFrac = 0.20f; arrowGlowColor = arrowColor;
+                          fromColor = Color.rgb(255, 255, 51); toColor = Color.rgb(255, 214, 0);
+                          highlightAlpha = 0.50f; borderWidthFrac = 0.05f;
+                          break;
+                      case 3: // Неон
+                          arrowStyle = ARROW_LINE; arrowColor = Color.rgb(0, 229, 255); arrowGradient = true;
+                          arrowColor2 = Color.rgb(213, 0, 249); arrowAlpha = 0.95f; arrowWidthFrac = 0.12f;
+                          arrowGlow = true; arrowGlowColor = Color.rgb(0, 229, 255); arrowGlowSize = 0.13f; arrowGlowStrength = 0.85f;
+                          arrowStartDot = true; arrowDotSize = 0.09f;
+                          fromStyle = HL_RING; toStyle = HL_RING; fromColor = Color.rgb(0, 229, 255); toColor = Color.rgb(213, 0, 249);
+                          highlightAlpha = 0.85f; borderWidthFrac = 0.05f; highlightPulse = true; pulseSpeed = 1.2f;
+                          altCount = 2; alt1Color = Color.rgb(255, 64, 129); alt2Color = Color.rgb(255, 234, 0);
+                          break;
+                      case 4: // Минимализм
+                          arrowStyle = ARROW_V; arrowColor = Color.rgb(255, 255, 255); arrowAlpha = 0.92f;
+                          arrowWidthFrac = 0.055f; arrowTipFrac = 0.17f; arrowHeadWidth = 1.1f;
+                          fromStyle = HL_CORNERS; toStyle = HL_DOT; fromColor = Color.rgb(255, 255, 255);
+                          toColor = Color.rgb(255, 255, 255); highlightAlpha = 0.85f; borderWidthFrac = 0.035f;
+                          break;
+                      case 5: // Контраст
+                          arrowStyle = ARROW_BLOCK; arrowColor = Color.rgb(255, 255, 255); arrowAlpha = 0.97f;
+                          arrowWidthFrac = 0.15f; arrowTipFrac = 0.21f; arrowOutline = true;
+                          arrowOutlineColor = Color.rgb(0, 0, 0); arrowOutlineWidth = 0.03f;
+                          fromColor = Color.rgb(255, 82, 82); toColor = Color.rgb(255, 255, 255);
+                          highlightAlpha = 0.45f; borderWidthFrac = 0.09f;
+                          break;
+                      case 6: // Закат
+                          arrowStyle = ARROW_LINE; arrowColor = Color.rgb(255, 152, 0); arrowGradient = true;
+                          arrowColor2 = Color.rgb(233, 30, 99); arrowAlpha = 0.9f; arrowWidthFrac = 0.15f;
+                          arrowGlow = true; arrowGlowColor = Color.rgb(255, 112, 67); arrowGlowSize = 0.10f; arrowGlowStrength = 0.6f;
+                          fromStyle = HL_CORNERS; toStyle = HL_GLOW; fromColor = Color.rgb(255, 152, 0); toColor = Color.rgb(233, 30, 99);
+                          highlightAlpha = 0.8f; borderWidthFrac = 0.06f; cornerRadius = 0.12f;
+                          break;
+                      case 7: // Лёд
+                          arrowStyle = ARROW_DOUBLE; arrowColor = Color.rgb(129, 212, 250); arrowGradient = true;
+                          arrowColor2 = Color.rgb(255, 255, 255); arrowAlpha = 0.95f; arrowWidthFrac = 0.10f;
+                          arrowGlow = true; arrowGlowColor = Color.rgb(179, 229, 252); arrowGlowSize = 0.12f; arrowGlowStrength = 0.7f;
+                          fromStyle = HL_GLOW; toStyle = HL_GLOW; fromColor = Color.rgb(129, 212, 250); toColor = Color.rgb(179, 229, 252);
+                          highlightAlpha = 0.9f; cornerRadius = 0.18f;
+                          break;
+                      case 8: // Тренер: номера и запасные ходы
+                          arrowStyle = ARROW_BLOCK; arrowColor = Color.rgb(76, 175, 80); arrowAlpha = 0.85f;
+                          arrowWidthFrac = 0.15f; arrowTipFrac = 0.19f;
+                          altCount = 2; alt1Color = Color.rgb(33, 150, 243); alt2Color = Color.rgb(255, 152, 0);
+                          altAlpha = 0.65f; altWidthScale = 0.75f; badgeMode = 1; badgeSize = 0.2f;
+                          break;
+                      default: break;   // 0 — Классика
+                  }
+                  sanitize();
+              }
+
+              void applyPanelTheme(int idx) {
+                  resetPanel();
+                  switch (idx) {
+                      case 1: // Светлая
+                          panelColor = Color.rgb(245, 246, 247); panelTextColor = Color.rgb(25, 28, 32);
+                          buttonColor = Color.rgb(55, 71, 79); buttonTextColor = Color.rgb(255, 255, 255);
+                          break;
+                      case 2: // Полночь
+                          panelColor = Color.rgb(13, 17, 38); panelTextColor = Color.rgb(200, 214, 255);
+                          buttonColor = Color.rgb(48, 63, 159); buttonTextColor = Color.rgb(255, 255, 255);
+                          panelRadius = 16; buttonRadius = 12;
+                          break;
+                      case 3: // Лес
+                          panelColor = Color.rgb(20, 38, 28); panelTextColor = Color.rgb(220, 245, 226);
+                          buttonColor = Color.rgb(67, 160, 71); buttonTextColor = Color.rgb(255, 255, 255);
+                          panelRadius = 14; buttonRadius = 10;
+                          break;
+                      case 4: // Закат
+                          panelColor = Color.rgb(45, 20, 36); panelTextColor = Color.rgb(255, 224, 210);
+                          buttonColor = Color.rgb(255, 112, 67); buttonTextColor = Color.rgb(40, 10, 10);
+                          panelRadius = 18; buttonRadius = 14;
+                          break;
+                      case 5: // Контраст
+                          panelColor = Color.rgb(0, 0, 0); panelTextColor = Color.rgb(255, 255, 0);
+                          buttonColor = Color.rgb(255, 255, 0); buttonTextColor = Color.rgb(0, 0, 0);
+                          panelTextSize = 15f; panelRadius = 4; buttonRadius = 4;
+                          break;
+                      default: break;   // 0 — Тёмная
+                  }
+                  sanitize();
               }
           }
-          EOF_FILE_6
+          EOF_FILE_7
+          mkdir -p "$(dirname app/src/main/java/ru/chesscoach/Ui.java)"
+          cat > app/src/main/java/ru/chesscoach/Ui.java <<'EOF_FILE_8'
+          // SPDX-License-Identifier: GPL-3.0-or-later
+          package ru.chesscoach;
+
+          import android.app.AlertDialog;
+          import android.content.Context;
+          import android.content.res.ColorStateList;
+          import android.graphics.Color;
+          import android.graphics.drawable.GradientDrawable;
+          import android.graphics.drawable.RippleDrawable;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.Button;
+          import android.widget.GridLayout;
+          import android.widget.HorizontalScrollView;
+          import android.widget.LinearLayout;
+          import android.widget.SeekBar;
+          import android.widget.Switch;
+          import android.widget.TextView;
+
+          import java.util.ArrayList;
+          import java.util.List;
+          import java.util.Locale;
+
+          /** Небольшой набор готовых элементов интерфейса в едином тёмном стиле. */
+          final class Ui {
+              static final int BG = 0xFF0F1216, CARD = 0xFF181D23, CARD2 = 0xFF242B33,
+                  ACCENT = 0xFF4DD0A0, TEXT = 0xFFECEFF1, TEXT2 = 0xFF9AA7B4, ON_ACCENT = 0xFF08110D;
+
+              interface FloatCb { void on(float v); }
+              interface IntCb { void on(int v); }
+              interface BoolCb { void on(boolean v); }
+
+              private Ui() {}
+
+              static int dp(Context c, float v) {
+                  return Math.round(v * c.getResources().getDisplayMetrics().density);
+              }
+
+              static GradientDrawable rounded(int color, float radiusPx) {
+                  GradientDrawable d = new GradientDrawable();
+                  d.setColor(color);
+                  d.setCornerRadius(radiusPx);
+                  return d;
+              }
+
+              static LinearLayout vbox(Context c) {
+                  LinearLayout l = new LinearLayout(c);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  return l;
+              }
+
+              static LinearLayout hbox(Context c) {
+                  LinearLayout l = new LinearLayout(c);
+                  l.setOrientation(LinearLayout.HORIZONTAL);
+                  l.setGravity(Gravity.CENTER_VERTICAL);
+                  return l;
+              }
+
+              static TextView text(Context c, String s, float sp, int color, boolean bold) {
+                  TextView t = new TextView(c);
+                  t.setText(s);
+                  t.setTextSize(sp);
+                  t.setTextColor(color);
+                  if (bold) t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
+                  return t;
+              }
+
+              // ------------------------------------------------------------- секции
+
+              /** Карточка с заголовком; возвращает контейнер для содержимого. */
+              static LinearLayout section(Context c, LinearLayout parent, String title) {
+                  LinearLayout card = vbox(c);
+                  card.setBackground(rounded(CARD, dp(c, 16)));
+                  card.setPadding(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 12));
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  lp.setMargins(0, 0, 0, dp(c, 12));
+                  parent.addView(card, lp);
+
+                  LinearLayout head = hbox(c);
+                  View bar = new View(c);
+                  bar.setBackground(rounded(ACCENT, dp(c, 2)));
+                  head.addView(bar, new LinearLayout.LayoutParams(dp(c, 4), dp(c, 18)));
+                  TextView t = text(c, title, 16, TEXT, true);
+                  t.setPadding(dp(c, 10), 0, 0, 0);
+                  head.addView(t);
+                  card.addView(head);
+                  return card;
+              }
+
+              static void hint(Context c, LinearLayout parent, String s) {
+                  TextView t = text(c, s, 12, TEXT2, false);
+                  t.setPadding(0, dp(c, 4), 0, dp(c, 2));
+                  parent.addView(t);
+              }
+
+              // ------------------------------------------------------------- ползунок
+
+              static void slider(Context c, LinearLayout parent, String label, final float min, float max,
+                                 final float step, float value, final String fmt, final float mul,
+                                 final FloatCb cb) {
+                  LinearLayout box = vbox(c);
+                  box.setPadding(0, dp(c, 8), 0, 0);
+                  LinearLayout head = hbox(c);
+                  TextView l = text(c, label, 14, TEXT, false);
+                  final TextView v = text(c, "", 14, ACCENT, true);
+                  head.addView(l, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                  head.addView(v);
+                  box.addView(head);
+
+                  SeekBar sb = new SeekBar(c);
+                  sb.setMax(Math.max(1, Math.round((max - min) / step)));
+                  sb.setProgress(Math.round((value - min) / step));
+                  sb.setProgressTintList(ColorStateList.valueOf(ACCENT));
+                  sb.setThumbTintList(ColorStateList.valueOf(ACCENT));
+                  v.setText(String.format(Locale.US, fmt, value * mul));
+                  sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                      @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                          float val = min + p * step;
+                          v.setText(String.format(Locale.US, fmt, val * mul));
+                          if (fromUser) cb.on(val);
+                      }
+                      @Override public void onStartTrackingTouch(SeekBar s) {}
+                      @Override public void onStopTrackingTouch(SeekBar s) {}
+                  });
+                  box.addView(sb);
+                  parent.addView(box);
+              }
+
+              // ------------------------------------------------------------- переключатель
+
+              static void toggle(Context c, LinearLayout parent, String label, boolean value, final BoolCb cb) {
+                  LinearLayout row = hbox(c);
+                  row.setPadding(0, dp(c, 8), 0, dp(c, 2));
+                  TextView l = text(c, label, 14, TEXT, false);
+                  row.addView(l, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                  Switch sw = new Switch(c);
+                  sw.setChecked(value);
+                  sw.setOnCheckedChangeListener((b, on) -> cb.on(on));
+                  row.addView(sw);
+                  parent.addView(row);
+              }
+
+              // ------------------------------------------------------------- выбор из списка
+
+              /** Ряд «таблеток» с прокруткой; selected = -1 — ничего не выбрано. */
+              static void chips(final Context c, LinearLayout parent, String label, String[] items,
+                                int selected, final IntCb cb) {
+                  if (label != null) {
+                      TextView l = text(c, label, 14, TEXT, false);
+                      l.setPadding(0, dp(c, 8), 0, dp(c, 4));
+                      parent.addView(l);
+                  }
+                  final List<TextView> views = new ArrayList<>();
+                  LinearLayout row = hbox(c);
+                  for (int i = 0; i < items.length; i++) {
+                      final int idx = i;
+                      TextView t = text(c, items[i], 13, TEXT, false);
+                      t.setPadding(dp(c, 14), dp(c, 8), dp(c, 14), dp(c, 8));
+                      t.setGravity(Gravity.CENTER);
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                      lp.setMargins(0, 0, dp(c, 6), 0);
+                      views.add(t);
+                      row.addView(t, lp);
+                      t.setOnClickListener(v -> {
+                          styleChips(c, views, idx);
+                          cb.on(idx);
+                      });
+                  }
+                  styleChips(c, views, selected);
+                  HorizontalScrollView hs = new HorizontalScrollView(c);
+                  hs.setHorizontalScrollBarEnabled(false);
+                  hs.addView(row);
+                  parent.addView(hs);
+              }
+
+              private static void styleChips(Context c, List<TextView> views, int selected) {
+                  for (int i = 0; i < views.size(); i++) {
+                      TextView t = views.get(i);
+                      boolean on = i == selected;
+                      t.setBackground(rounded(on ? ACCENT : CARD2, dp(c, 18)));
+                      t.setTextColor(on ? ON_ACCENT : TEXT);
+                  }
+              }
+
+              // ------------------------------------------------------------- цвет
+
+              static void colorRow(final Context c, LinearLayout parent, final String label, int color, final IntCb cb) {
+                  LinearLayout row = hbox(c);
+                  row.setPadding(0, dp(c, 8), 0, dp(c, 2));
+                  TextView l = text(c, label, 14, TEXT, false);
+                  row.addView(l, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                  final View sw = new View(c);
+                  final int[] cur = {color};
+                  sw.setBackground(swatch(c, color));
+                  row.addView(sw, new LinearLayout.LayoutParams(dp(c, 64), dp(c, 32)));
+                  row.setOnClickListener(v -> pickColor(c, cur[0], picked -> {
+                      cur[0] = picked;
+                      sw.setBackground(swatch(c, picked));
+                      cb.on(picked);
+                  }));
+                  parent.addView(row);
+              }
+
+              private static GradientDrawable swatch(Context c, int color) {
+                  GradientDrawable d = rounded(color | 0xFF000000, dp(c, 8));
+                  d.setStroke(dp(c, 2), 0x55FFFFFF);
+                  return d;
+              }
+
+              private static final int[] PALETTE = {
+                  0xFFF44336, 0xFFE91E63, 0xFF9C27B0, 0xFF673AB7, 0xFF3F51B5, 0xFF2196F3, 0xFF03A9F4, 0xFF00BCD4,
+                  0xFF009688, 0xFF4CAF50, 0xFF8BC34A, 0xFFCDDC39, 0xFFFFEB3B, 0xFFFFC107, 0xFFFF9800, 0xFFFF5722,
+                  0xFFFFFFFF, 0xFFCFD8DC, 0xFF90A4AE, 0xFF546E7A, 0xFF263238, 0xFF000000, 0xFF795548, 0xFFFF80AB
+              };
+
+              /** Диалог выбора цвета: поле насыщенности/яркости, полоса оттенка, быстрая палитра. */
+              static void pickColor(Context c, int initial, final IntCb cb) {
+                  LinearLayout box = vbox(c);
+                  box.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), dp(c, 4));
+                  final ColorPickerView picker = new ColorPickerView(c);
+                  picker.setColor(initial);
+                  box.addView(picker, new LinearLayout.LayoutParams(
+                      LinearLayout.LayoutParams.MATCH_PARENT, dp(c, 230)));
+
+                  final TextView hex = text(c, "", 14, TEXT, true);
+                  hex.setPadding(0, dp(c, 8), 0, dp(c, 8));
+                  hex.setGravity(Gravity.CENTER);
+                  picker.setListener(col -> hex.setText(String.format(Locale.US, "#%06X", col & 0xFFFFFF)));
+                  hex.setText(String.format(Locale.US, "#%06X", picker.getColor() & 0xFFFFFF));
+                  box.addView(hex);
+
+                  GridLayout grid = new GridLayout(c);
+                  grid.setColumnCount(8);
+                  for (final int col : PALETTE) {
+                      View v = new View(c);
+                      v.setBackground(swatchRound(c, col));
+                      GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+                      lp.width = dp(c, 30); lp.height = dp(c, 30);
+                      lp.setMargins(dp(c, 3), dp(c, 3), dp(c, 3), dp(c, 3));
+                      v.setOnClickListener(x -> picker.setColor(col));
+                      grid.addView(v, lp);
+                  }
+                  box.addView(grid);
+
+                  new AlertDialog.Builder(c)
+                      .setView(box)
+                      .setPositiveButton("Готово", (d, w) -> cb.on(picker.getColor()))
+                      .setNegativeButton("Отмена", null)
+                      .show();
+              }
+
+              private static GradientDrawable swatchRound(Context c, int color) {
+                  GradientDrawable d = new GradientDrawable();
+                  d.setShape(GradientDrawable.OVAL);
+                  d.setColor(color);
+                  d.setStroke(dp(c, 1), 0x66FFFFFF);
+                  return d;
+              }
+
+              // ------------------------------------------------------------- кнопки
+
+              static Button smallButton(Context c, String text, boolean enabled, View.OnClickListener l) {
+                  Button b = new Button(c);
+                  b.setText(text);
+                  b.setAllCaps(false);
+                  b.setTextSize(13);
+                  b.setEnabled(enabled);
+                  b.setTextColor(enabled ? ON_ACCENT : TEXT2);
+                  b.setBackground(rounded(enabled ? ACCENT : CARD2, dp(c, 12)));
+                  b.setStateListAnimator(null);
+                  b.setMinHeight(dp(c, 40));
+                  b.setMinWidth(0);
+                  b.setPadding(dp(c, 14), 0, dp(c, 14), 0);
+                  b.setOnClickListener(l);
+                  return b;
+              }
+
+              // ------------------------------------------------------------- плавающая панель
+
+              /** Оформление панели по настройкам: общий код для оверлея и предпросмотра. */
+              static void applyPanel(Context c, View panel, TextView status, List<Button> buttons, Settings s) {
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setColor(Settings.withAlpha(s.panelColor, s.panelAlpha));
+                  bg.setCornerRadius(dp(c, s.panelRadius));
+                  panel.setBackground(bg);
+                  if (status != null) {
+                      status.setTextColor(s.panelTextColor);
+                      status.setTextSize(s.panelTextSize);
+                  }
+                  for (Button b : buttons) styleButton(c, b, s);
+              }
+
+              static void styleButton(Context c, Button b, Settings s) {
+                  GradientDrawable d = new GradientDrawable();
+                  d.setColor(s.buttonColor);
+                  d.setCornerRadius(dp(c, s.buttonRadius));
+                  b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33000000), d, null));
+                  b.setTextColor(s.buttonTextColor);
+                  b.setStateListAnimator(null);
+              }
+          }
+          EOF_FILE_8
+          mkdir -p "$(dirname app/src/main/java/ru/chesscoach/ColorPickerView.java)"
+          cat > app/src/main/java/ru/chesscoach/ColorPickerView.java <<'EOF_FILE_9'
+          // SPDX-License-Identifier: GPL-3.0-or-later
+          package ru.chesscoach;
+
+          import android.content.Context;
+          import android.graphics.Canvas;
+          import android.graphics.Color;
+          import android.graphics.LinearGradient;
+          import android.graphics.Paint;
+          import android.graphics.RectF;
+          import android.graphics.Shader;
+          import android.view.MotionEvent;
+          import android.view.View;
+
+          /** Выбор цвета: квадрат «насыщенность × яркость» и полоса оттенка. */
+          class ColorPickerView extends View {
+              interface Listener { void onColor(int color); }
+
+              private final float[] hsv = {120f, 0.7f, 0.8f};
+              private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final RectF sv = new RectF(), hue = new RectF();
+              private Listener listener;
+              private int dragging = 0;       // 0 нет, 1 квадрат, 2 полоса оттенка
+
+              ColorPickerView(Context c) {
+                  super(c);
+              }
+
+              void setListener(Listener l) { listener = l; }
+
+              void setColor(int color) {
+                  Color.colorToHSV(color, hsv);
+                  if (listener != null) listener.onColor(getColor());
+                  invalidate();
+              }
+
+              int getColor() { return Color.HSVToColor(hsv); }
+
+              private float dp(float v) { return v * getResources().getDisplayMetrics().density; }
+
+              @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+                  float pad = dp(6), bar = dp(30), gap = dp(14);
+                  sv.set(pad, pad, w - pad, h - pad - bar - gap);
+                  hue.set(pad, h - pad - bar, w - pad, h - pad);
+              }
+
+              @Override protected void onDraw(Canvas c) {
+                  float r = dp(10);
+                  // квадрат: цвет оттенка, поверх белый градиент слева и чёрный снизу
+                  paint.setShader(null);
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setColor(Color.HSVToColor(new float[]{hsv[0], 1f, 1f}));
+                  c.drawRoundRect(sv, r, r, paint);
+                  paint.setShader(new LinearGradient(sv.left, 0, sv.right, 0, Color.WHITE, Color.TRANSPARENT, Shader.TileMode.CLAMP));
+                  c.drawRoundRect(sv, r, r, paint);
+                  paint.setShader(new LinearGradient(0, sv.top, 0, sv.bottom, Color.TRANSPARENT, Color.BLACK, Shader.TileMode.CLAMP));
+                  c.drawRoundRect(sv, r, r, paint);
+                  paint.setShader(null);
+
+                  float mx = sv.left + hsv[1] * sv.width(), my = sv.top + (1f - hsv[2]) * sv.height();
+                  paint.setStyle(Paint.Style.STROKE);
+                  paint.setStrokeWidth(dp(3));
+                  paint.setColor(Color.WHITE);
+                  c.drawCircle(mx, my, dp(11), paint);
+                  paint.setStrokeWidth(dp(1.2f));
+                  paint.setColor(Color.BLACK);
+                  c.drawCircle(mx, my, dp(13), paint);
+
+                  // полоса оттенка
+                  int[] cols = new int[7];
+                  for (int i = 0; i < 7; i++) cols[i] = Color.HSVToColor(new float[]{i * 60f, 1f, 1f});
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setShader(new LinearGradient(hue.left, 0, hue.right, 0, cols, null, Shader.TileMode.CLAMP));
+                  c.drawRoundRect(hue, dp(8), dp(8), paint);
+                  paint.setShader(null);
+
+                  float hx = hue.left + hsv[0] / 360f * hue.width();
+                  RectF thumb = new RectF(hx - dp(5), hue.top - dp(3), hx + dp(5), hue.bottom + dp(3));
+                  paint.setStyle(Paint.Style.FILL);
+                  paint.setColor(Color.WHITE);
+                  c.drawRoundRect(thumb, dp(4), dp(4), paint);
+                  paint.setStyle(Paint.Style.STROKE);
+                  paint.setStrokeWidth(dp(1));
+                  paint.setColor(Color.BLACK);
+                  c.drawRoundRect(thumb, dp(4), dp(4), paint);
+                  paint.setStyle(Paint.Style.FILL);
+              }
+
+              @Override public boolean onTouchEvent(MotionEvent e) {
+                  float x = e.getX(), y = e.getY();
+                  int action = e.getAction();
+                  if (action == MotionEvent.ACTION_DOWN) {
+                      if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                      dragging = y >= hue.top - dp(8) ? 2 : (sv.contains(x, y) ? 1 : 0);
+                  }
+                  if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+                      if (dragging == 1) {
+                          hsv[1] = Math.max(0f, Math.min(1f, (x - sv.left) / sv.width()));
+                          hsv[2] = 1f - Math.max(0f, Math.min(1f, (y - sv.top) / sv.height()));
+                      } else if (dragging == 2) {
+                          hsv[0] = Math.max(0f, Math.min(359.9f, (x - hue.left) / hue.width() * 360f));
+                      }
+                      if (listener != null) listener.onColor(getColor());
+                      invalidate();
+                  } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                      dragging = 0;
+                  }
+                  return true;
+              }
+          }
+          EOF_FILE_9
+          mkdir -p "$(dirname app/src/main/java/ru/chesscoach/PreviewBoard.java)"
+          cat > app/src/main/java/ru/chesscoach/PreviewBoard.java <<'EOF_FILE_10'
+          // SPDX-License-Identifier: GPL-3.0-or-later
+          package ru.chesscoach;
+
+          import android.content.Context;
+          import android.graphics.Canvas;
+          import android.graphics.Color;
+          import android.graphics.Paint;
+          import android.os.SystemClock;
+          import android.view.View;
+
+          import java.util.Arrays;
+          import java.util.List;
+
+          /** Живой предпросмотр: учебная доска с теми же стрелками и подсветкой, что на оверлее. */
+          class PreviewBoard extends View {
+              private static final long GROW_MS = 380;
+
+              private static final int[][] BOARDS = {
+                  {Color.rgb(238, 238, 210), Color.rgb(118, 150, 86)},     // зелёная
+                  {Color.rgb(240, 217, 181), Color.rgb(181, 136, 99)},     // дерево
+                  {Color.rgb(222, 227, 230), Color.rgb(140, 162, 173)},    // синяя
+                  {Color.rgb(225, 225, 225), Color.rgb(150, 150, 150)}     // серая
+              };
+
+              private static final String POS =
+                  "rnbqkbnr" + "pppppppp" + "........" + "........" + "........" + "........" + "PPPPPPPP" + "RNBQKBNR";
+
+              private final Settings st;
+              private final MarkRenderer renderer = new MarkRenderer();
+              private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final List<MarkRenderer.Mark> full = Arrays.asList(
+                  new MarkRenderer.Mark(62, 45, 1, "1", "+0.3", "Nf3"),
+                  new MarkRenderer.Mark(52, 36, 2, "2", "+0.2", "e4"),
+                  new MarkRenderer.Mark(51, 35, 3, "3", "+0.1", "d4"));
+              private final List<MarkRenderer.Mark> pieceOnly = Arrays.asList(
+                  new MarkRenderer.Mark(62, -1, 1, "1", "", ""));
+              private long start = SystemClock.uptimeMillis();
+
+              PreviewBoard(Context c, Settings settings) {
+                  super(c);
+                  st = settings;
+              }
+
+              /** Перезапуск анимации — вызывается при любом изменении настроек. */
+              void restart() {
+                  start = SystemClock.uptimeMillis();
+                  invalidate();
+              }
+
+              private static String glyph(char ch) {
+                  switch (Character.toLowerCase(ch)) {
+                      case 'k': return "\u265A";
+                      case 'q': return "\u265B";
+                      case 'r': return "\u265C";
+                      case 'b': return "\u265D";
+                      case 'n': return "\u265E";
+                      default:  return "\u265F\uFE0E";      // пешка: текстовый, а не цветной смайл
+                  }
+              }
+
+              @Override protected void onDraw(Canvas c) {
+                  float size = Math.min(getWidth(), getHeight());
+                  float cell = size / 8f;
+                  float left = (getWidth() - size) / 2f, top = (getHeight() - size) / 2f;
+                  int[] cols = BOARDS[Math.max(0, Math.min(BOARDS.length - 1, st.previewBoard))];
+
+                  paint.setShader(null);
+                  paint.setStyle(Paint.Style.FILL);
+                  for (int r = 0; r < 8; r++) {
+                      for (int col = 0; col < 8; col++) {
+                          paint.setColor(((r + col) & 1) == 0 ? cols[0] : cols[1]);
+                          c.drawRect(left + col * cell, top + r * cell, left + (col + 1) * cell, top + (r + 1) * cell, paint);
+                      }
+                  }
+
+                  paint.setTextAlign(Paint.Align.CENTER);
+                  paint.setTextSize(cell * 0.78f);
+                  for (int i = 0; i < 64; i++) {
+                      char ch = POS.charAt(i);
+                      if (ch == '.') continue;
+                      float x = left + (i % 8 + 0.5f) * cell;
+                      float y = top + (i / 8 + 0.5f) * cell - (paint.ascent() + paint.descent()) / 2f;
+                      String g = glyph(ch);
+                      if (Character.isUpperCase(ch)) {
+                          paint.setStyle(Paint.Style.STROKE);
+                          paint.setStrokeWidth(cell * 0.06f);
+                          paint.setColor(Color.rgb(30, 30, 30));
+                          c.drawText(g, x, y, paint);
+                          paint.setStyle(Paint.Style.FILL);
+                          paint.setColor(Color.WHITE);
+                      } else {
+                          paint.setStyle(Paint.Style.FILL);
+                          paint.setColor(Color.rgb(45, 45, 45));
+                      }
+                      c.drawText(g, x, y, paint);
+                  }
+                  paint.setStyle(Paint.Style.FILL);
+
+                  long t = SystemClock.uptimeMillis() - start;
+                  boolean animating = false;
+                  float progress = 1f;
+                  if (st.arrowAnimate) {
+                      float x = Math.min(1f, t / (float) GROW_MS);
+                      progress = 1f - (1f - x) * (1f - x) * (1f - x);
+                      if (x < 1f) animating = true;
+                  }
+                  float pulse = 1f;
+                  if (st.highlightPulse) {
+                      double phase = 2.0 * Math.PI * st.pulseSpeed * t / 1000.0;
+                      pulse = 0.55f + 0.45f * (0.5f + 0.5f * (float) Math.sin(phase));
+                      animating = true;
+                  }
+                  renderer.draw(c, st, left, top, cell, st.previewPieceStage ? pieceOnly : full, progress, pulse);
+                  if (animating) postInvalidateOnAnimation();
+              }
+          }
+          EOF_FILE_10
+          mkdir -p "$(dirname app/src/main/java/ru/chesscoach/MarkRenderer.java)"
+          cat > app/src/main/java/ru/chesscoach/MarkRenderer.java <<'EOF_FILE_11'
+          // SPDX-License-Identifier: GPL-3.0-or-later
+          package ru.chesscoach;
+
+          import android.graphics.Canvas;
+          import android.graphics.LinearGradient;
+          import android.graphics.Paint;
+          import android.graphics.Path;
+          import android.graphics.RectF;
+          import android.graphics.Shader;
+
+          import java.util.Arrays;
+          import java.util.List;
+
+          /**
+           * Рисует подсказки: подсветку клеток, стрелки, метки. Используется и на оверлее поверх
+           * шахматного приложения, и в предпросмотре настроек — поэтому вид везде одинаковый.
+           * Координаты клеток — визуальные индексы 0..63 (0 = левая верхняя клетка на экране).
+           */
+          final class MarkRenderer {
+
+              /** Один рекомендованный ход. to = -1: показать только исходную клетку. */
+              static final class Mark {
+                  final int from, to, rank;
+                  final String rankText, evalText, moveText;
+
+                  Mark(int from, int to, int rank, String rankText, String evalText, String moveText) {
+                      this.from = from; this.to = to; this.rank = rank;
+                      this.rankText = rankText; this.evalText = evalText; this.moveText = moveText;
+                  }
+              }
+
+              private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Paint txt  = new Paint(Paint.ANTI_ALIAS_FLAG);
+              private final Path  path = new Path();
+              private final RectF rect = new RectF();
+
+              private Settings s;
+              private float left, top, cell;
+
+              /**
+               * progress 0..1 — «рост» стрелки, pulse 0..1 — множитель яркости подсветки.
+               */
+              void draw(Canvas c, Settings settings, float left, float top, float cell,
+                        List<Mark> marks, float progress, float pulse) {
+                  if (marks == null || marks.isEmpty() || cell <= 0f) return;
+                  this.s = settings; this.left = left; this.top = top; this.cell = cell;
+                  Mark main = marks.get(0);
+
+                  if (s.showHighlight) {
+                      drawHighlight(c, main.from, s.fromStyle, s.fromColor, pulse);
+                      if (main.to >= 0) drawHighlight(c, main.to, s.toStyle, s.toColor, pulse);
+                  }
+
+                  int alts = Math.min(s.altCount, marks.size() - 1);
+                  for (int i = alts; i >= 1; i--) {           // сначала запасные, лучшая — сверху
+                      Mark m = marks.get(i);
+                      if (m.to < 0) continue;
+                      int style = s.altDashed ? Settings.ARROW_DASH : s.arrowStyle;
+                      drawArrow(c, m, i == 1 ? s.alt1Color : s.alt2Color, s.altAlpha, s.altWidthScale,
+                          style, false, progress);
+                  }
+                  if (s.arrowEnabled && main.to >= 0) {
+                      drawArrow(c, main, s.arrowColor, s.arrowAlpha, 1f, s.arrowStyle, true, progress);
+                  }
+                  if (s.badgeMode != 0 && progress > 0.6f) {
+                      for (int i = alts; i >= 0; i--) drawBadge(c, marks.get(i));
+                  }
+              }
+
+              // ================================================================ подсветка
+
+              private float cx(int idx) { return left + (idx % 8 + 0.5f) * cell; }
+              private float cy(int idx) { return top + (idx / 8 + 0.5f) * cell; }
+
+              private void drawHighlight(Canvas c, int idx, int style, int color, float pulse) {
+                  float ins = s.highlightInset * cell;
+                  float x = left + (idx % 8) * cell + ins, y = top + (idx / 8) * cell + ins;
+                  float size = cell - 2 * ins;
+                  float rad = s.cornerRadius * cell;
+                  float a = s.highlightAlpha * pulse;
+                  float bw = Math.max(2f, cell * s.borderWidthFrac);
+                  float ba = Math.min(1f, a + 0.3f);
+
+                  switch (style) {
+                      case Settings.HL_FILL:
+                          fillSquare(c, x, y, size, rad, color, a);
+                          break;
+                      case Settings.HL_BORDER:
+                          borderSquare(c, x, y, size, rad, color, ba, bw);
+                          break;
+                      case Settings.HL_BOTH:
+                          fillSquare(c, x, y, size, rad, color, a);
+                          borderSquare(c, x, y, size, rad, color, ba, bw);
+                          break;
+                      case Settings.HL_CORNERS:
+                          corners(c, x, y, size, color, ba, bw * 1.3f);
+                          break;
+                      case Settings.HL_RING:
+                          line.setShader(null);
+                          line.setStyle(Paint.Style.STROKE);
+                          line.setStrokeWidth(bw * 1.4f);
+                          line.setColor(Settings.withAlpha(color, ba));
+                          c.drawCircle(x + size / 2, y + size / 2, size * 0.40f, line);
+                          break;
+                      case Settings.HL_DOT:
+                          fill.setShader(null);
+                          fill.setStyle(Paint.Style.FILL);
+                          fill.setColor(Settings.withAlpha(color, Math.min(1f, a + 0.25f)));
+                          c.drawCircle(x + size / 2, y + size / 2, size * 0.17f, fill);
+                          break;
+                      default: // HL_GLOW: мягкое свечение от краёв внутрь
+                          line.setShader(null);
+                          line.setStyle(Paint.Style.STROKE);
+                          for (int k = 1; k <= 6; k++) {
+                              float w = size * 0.045f * k;
+                              line.setStrokeWidth(w);
+                              line.setColor(Settings.withAlpha(color, a * 0.17f));
+                              rect.set(x + w / 2, y + w / 2, x + size - w / 2, y + size - w / 2);
+                              float r2 = Math.max(0f, rad - w / 2);
+                              c.drawRoundRect(rect, r2, r2, line);
+                          }
+                          break;
+                  }
+              }
+
+              private void fillSquare(Canvas c, float x, float y, float size, float rad, int color, float a) {
+                  fill.setShader(null);
+                  fill.setStyle(Paint.Style.FILL);
+                  fill.setColor(Settings.withAlpha(color, a));
+                  rect.set(x, y, x + size, y + size);
+                  c.drawRoundRect(rect, rad, rad, fill);
+              }
+
+              private void borderSquare(Canvas c, float x, float y, float size, float rad, int color, float a, float bw) {
+                  line.setShader(null);
+                  line.setStyle(Paint.Style.STROKE);
+                  line.setStrokeWidth(bw);
+                  line.setColor(Settings.withAlpha(color, a));
+                  float h = bw / 2f;
+                  rect.set(x + h, y + h, x + size - h, y + size - h);
+                  float r2 = Math.max(0f, rad - h);
+                  c.drawRoundRect(rect, r2, r2, line);
+              }
+
+              private void corners(Canvas c, float x, float y, float size, int color, float a, float bw) {
+                  line.setShader(null);
+                  line.setStyle(Paint.Style.STROKE);
+                  line.setStrokeCap(Paint.Cap.ROUND);
+                  line.setStrokeWidth(bw);
+                  line.setColor(Settings.withAlpha(color, a));
+                  float h = bw / 2f + size * 0.02f, len = size * 0.30f;
+                  float l = x + h, t = y + h, r = x + size - h, b = y + size - h;
+                  c.drawLine(l, t, l + len, t, line); c.drawLine(l, t, l, t + len, line);
+                  c.drawLine(r, t, r - len, t, line); c.drawLine(r, t, r, t + len, line);
+                  c.drawLine(l, b, l + len, b, line); c.drawLine(l, b, l, b - len, line);
+                  c.drawLine(r, b, r - len, b, line); c.drawLine(r, b, r, b - len, line);
+                  line.setStrokeCap(Paint.Cap.BUTT);
+              }
+
+              // ================================================================ стрелки
+
+              private static final class Geo {
+                  float[] shaft;                       // линия древка (может быть пустой)
+                  float tx, ty, b1x, b1y, b2x, b2y;    // наконечник: вершина и два угла основания
+                  float shaftW;
+                  int style;
+                  float startX, startY;
+              }
+
+              /** Центры клеток: прямая линия или «уголок» для хода коня. */
+              private float[] polyline(Mark m) {
+                  float x1 = cx(m.from), y1 = cy(m.from), x2 = cx(m.to), y2 = cy(m.to);
+                  int dc = Math.abs(m.to % 8 - m.from % 8), dr = Math.abs(m.to / 8 - m.from / 8);
+                  if (s.arrowKnightL && dc * dr == 2) {
+                      boolean vertFirst = dr > dc;
+                      float kx = vertFirst ? x1 : x2, ky = vertFirst ? y2 : y1;
+                      return new float[]{x1, y1, kx, ky, x2, y2};
+                  }
+                  return new float[]{x1, y1, x2, y2};
+              }
+
+              private static float length(float[] p) {
+                  float t = 0;
+                  for (int i = 2; i < p.length; i += 2) t += (float) Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]);
+                  return t;
+              }
+
+              private static float[] reverse(float[] p) {
+                  float[] r = new float[p.length];
+                  for (int i = 0; i < p.length; i += 2) { r[p.length - 2 - i] = p[i]; r[p.length - 1 - i] = p[i + 1]; }
+                  return r;
+              }
+
+              /** Оставляет начало полилинии длиной len. */
+              private static float[] keepStart(float[] p, float len) {
+                  float[] out = new float[p.length];
+                  out[0] = p[0]; out[1] = p[1];
+                  int n = 2;
+                  float rem = len;
+                  for (int i = 2; i < p.length; i += 2) {
+                      float dx = p[i] - p[i - 2], dy = p[i + 1] - p[i - 1];
+                      float seg = (float) Math.hypot(dx, dy);
+                      if (seg >= rem) {
+                          float f = seg > 0 ? rem / seg : 0;
+                          out[n++] = p[i - 2] + dx * f; out[n++] = p[i - 1] + dy * f;
+                          return Arrays.copyOf(out, n);
+                      }
+                      out[n++] = p[i]; out[n++] = p[i + 1];
+                      rem -= seg;
+                  }
+                  return Arrays.copyOf(out, n);
+              }
+
+              /** Отбрасывает начало полилинии длиной len. */
+              private static float[] dropStart(float[] p, float len) {
+                  float total = length(p);
+                  return reverse(keepStart(reverse(p), Math.max(0f, total - len)));
+              }
+
+              private static float[] lastDir(float[] q) {
+                  for (int i = q.length - 2; i >= 2; i -= 2) {
+                      float dx = q[i] - q[i - 2], dy = q[i + 1] - q[i - 1];
+                      float d = (float) Math.hypot(dx, dy);
+                      if (d > 0.001f) return new float[]{dx / d, dy / d};
+                  }
+                  return new float[]{0f, -1f};
+              }
+
+              private void drawArrow(Canvas c, Mark m, int color, float alpha, float wScale,
+                                     int style, boolean main, float progress) {
+                  float[] p = polyline(m);
+                  float total0 = length(p);
+                  if (total0 < 2f) return;
+                  float a = Math.min(s.arrowStartInset * cell, total0 * 0.4f);
+                  float b = Math.min(s.arrowEndInset * cell, total0 * 0.4f);
+                  float sx = p[0], sy = p[1];
+                  p = keepStart(dropStart(p, a), total0 - a - b);
+                  float total = length(p);
+                  float vis = total * Math.max(0f, Math.min(1f, progress));
+                  if (vis < 2f) return;
+                  float[] q = keepStart(p, vis);
+                  float lenQ = length(q);
+                  int n = q.length;
+                  float ex = q[n - 2], ey = q[n - 1];
+                  float[] u = lastDir(q);
+
+                  float shaftW = Math.max(2f, cell * s.arrowWidthFrac * wScale);
+                  float tipR = cell * s.arrowTipFrac * (0.5f + 0.5f * wScale);
+                  float headLen = tipR * 1.4f, halfW = tipR * 0.9f * s.arrowHeadWidth;
+                  float fit = Math.min(1f, lenQ / (headLen * 1.25f));
+                  headLen *= fit; halfW *= fit;
+                  shaftW = Math.min(shaftW, halfW * 1.7f);
+
+                  Geo g = new Geo();
+                  g.style = style; g.shaftW = shaftW; g.startX = sx; g.startY = sy;
+                  float bx = ex - u[0] * headLen, by = ey - u[1] * headLen;
+                  g.tx = ex; g.ty = ey;
+                  g.b1x = bx - u[1] * halfW; g.b1y = by + u[0] * halfW;
+                  g.b2x = bx + u[1] * halfW; g.b2y = by - u[0] * halfW;
+                  g.shaft = (style == Settings.ARROW_V) ? q : keepStart(q, Math.max(0f, lenQ - headLen * 0.98f));
+
+                  // свечение (только основная стрелка), рисуется напрямую
+                  if (main && s.arrowGlow) {
+                      float gs = cell * s.arrowGlowSize;
+                      for (int k = 5; k >= 1; k--) {
+                          paintBody(c, g, gs * k / 5f, Settings.withAlpha(s.arrowGlowColor, s.arrowGlowStrength * 0.13f), null, true);
+                      }
+                  }
+
+                  int save = c.saveLayerAlpha(left - cell, top - cell, left + 9 * cell, top + 9 * cell, Math.round(alpha * 255));
+                  if (s.arrowOutline) {
+                      paintBody(c, g, cell * s.arrowOutlineWidth, opaque(s.arrowOutlineColor), null, true);
+                  }
+                  Shader sh = null;
+                  if (main && s.arrowGradient) {
+                      sh = new LinearGradient(sx, sy, ex, ey, opaque(color), opaque(s.arrowColor2), Shader.TileMode.CLAMP);
+                  }
+                  paintBody(c, g, 0f, opaque(color), sh, false);
+                  if (main && s.arrowStartDot) {
+                      fill.setShader(sh);
+                      fill.setStyle(Paint.Style.FILL);
+                      fill.setColor(opaque(color));
+                      c.drawCircle(sx, sy, cell * s.arrowDotSize, fill);
+                      fill.setShader(null);
+                  }
+                  c.restoreToCount(save);
+              }
+
+              private static int opaque(int rgb) { return 0xFF000000 | (rgb & 0x00FFFFFF); }
+
+              /** Древко + наконечник. grow > 0 расширяет форму (свечение, обводка). */
+              private void paintBody(Canvas c, Geo g, float grow, int color, Shader sh, boolean simple) {
+                  line.setShader(sh); fill.setShader(sh);
+                  line.setColor(color); fill.setColor(color);
+                  line.setStyle(Paint.Style.STROKE);
+                  line.setStrokeJoin(Paint.Join.ROUND);
+                  boolean roundCap = g.style != Settings.ARROW_BLOCK && g.style != Settings.ARROW_DASH;
+                  line.setStrokeCap(roundCap ? Paint.Cap.ROUND : Paint.Cap.BUTT);
+
+                  if (g.style == Settings.ARROW_DOUBLE && !simple) {      // широкая полупрозрачная подложка
+                      line.setStrokeWidth(g.shaftW * 2.1f);
+                      line.setAlpha(110);
+                      strokePolyline(c, g.shaft, line);
+                      line.setAlpha(255);
+                      line.setStrokeWidth(g.shaftW * 0.8f);
+                  } else {
+                      line.setStrokeWidth(g.shaftW + 2 * grow);
+                  }
+                  if (g.shaft.length >= 4) {
+                      if (g.style == Settings.ARROW_DASH) dashes(c, g.shaft, cell * 0.30f, cell * 0.17f, line);
+                      else strokePolyline(c, g.shaft, line);
+                  }
+
+                  if (g.style == Settings.ARROW_V) {                      // открытая «галочка»
+                      line.setStrokeWidth(g.shaftW * 0.95f + 2 * grow);
+                      c.drawLine(g.tx, g.ty, g.b1x, g.b1y, line);
+                      c.drawLine(g.tx, g.ty, g.b2x, g.b2y, line);
+                  } else {                                                // закрашенный треугольник
+                      path.reset();
+                      path.moveTo(g.tx, g.ty); path.lineTo(g.b1x, g.b1y); path.lineTo(g.b2x, g.b2y); path.close();
+                      fill.setStyle(grow > 0 ? Paint.Style.FILL_AND_STROKE : Paint.Style.FILL);
+                      fill.setStrokeWidth(2 * grow);
+                      fill.setStrokeJoin(Paint.Join.ROUND);
+                      c.drawPath(path, fill);
+                  }
+                  line.setShader(null); fill.setShader(null);
+              }
+
+              private void strokePolyline(Canvas c, float[] pts, Paint paint) {
+                  if (pts.length < 4) return;
+                  path.reset();
+                  path.moveTo(pts[0], pts[1]);
+                  for (int i = 2; i < pts.length; i += 2) path.lineTo(pts[i], pts[i + 1]);
+                  c.drawPath(path, paint);
+              }
+
+              /** Пунктир вдоль полилинии. */
+              private void dashes(Canvas c, float[] pts, float dash, float gap, Paint paint) {
+                  float carry = 0f;          // сколько уже пройдено в текущем штрихе/промежутке
+                  boolean draw = true;
+                  for (int i = 2; i < pts.length; i += 2) {
+                      float x0 = pts[i - 2], y0 = pts[i - 1], dx = pts[i] - x0, dy = pts[i + 1] - y0;
+                      float seg = (float) Math.hypot(dx, dy);
+                      if (seg < 0.001f) continue;
+                      float ux = dx / seg, uy = dy / seg, pos = 0f;
+                      while (pos < seg) {
+                          float lim = draw ? dash : gap;
+                          float step = Math.min(seg - pos, lim - carry);
+                          if (draw) c.drawLine(x0 + ux * pos, y0 + uy * pos, x0 + ux * (pos + step), y0 + uy * (pos + step), paint);
+                          pos += step; carry += step;
+                          if (carry >= lim - 0.001f) { carry = 0f; draw = !draw; }
+                      }
+                  }
+              }
+
+              // ================================================================ метки
+
+              private void drawBadge(Canvas c, Mark m) {
+                  if (m.to < 0) return;
+                  String t = s.badgeMode == 1 ? m.rankText : (s.badgeMode == 2 ? m.evalText : m.moveText);
+                  if (t == null || t.isEmpty()) return;
+                  float r = cell * s.badgeSize;
+                  txt.setShader(null);
+                  txt.setStyle(Paint.Style.FILL);
+                  txt.setTextSize(r * (s.badgeMode == 3 ? 0.95f : 1.2f));
+                  txt.setFakeBoldText(true);
+                  txt.setTextAlign(Paint.Align.CENTER);
+                  float w = Math.max(2 * r, txt.measureText(t) + r * 0.9f);
+                  float bx = cx(m.to) + cell * 0.30f, by = cy(m.to) - cell * 0.30f;
+                  bx = Math.max(left + w / 2, Math.min(left + 8 * cell - w / 2, bx));
+                  by = Math.max(top + r, by);
+                  rect.set(bx - w / 2, by - r, bx + w / 2, by + r);
+                  fill.setShader(null);
+                  fill.setStyle(Paint.Style.FILL);
+                  fill.setColor(opaque(s.badgeColor));
+                  c.drawRoundRect(rect, r, r, fill);
+                  line.setShader(null);
+                  line.setStyle(Paint.Style.STROKE);
+                  line.setStrokeWidth(Math.max(1.5f, r * 0.12f));
+                  line.setColor(Settings.withAlpha(s.badgeTextColor, 0.4f));
+                  c.drawRoundRect(rect, r, r, line);
+                  txt.setColor(opaque(s.badgeTextColor));
+                  c.drawText(t, bx, by - (txt.ascent() + txt.descent()) / 2f, txt);
+              }
+          }
+          EOF_FILE_11
+          mkdir -p "$(dirname app/src/main/java/ru/chesscoach/Marks.java)"
+          cat > app/src/main/java/ru/chesscoach/Marks.java <<'EOF_FILE_12'
+          // SPDX-License-Identifier: GPL-3.0-or-later
+          package ru.chesscoach;
+
+          import android.content.Context;
+          import android.graphics.Canvas;
+          import android.os.SystemClock;
+          import android.view.View;
+
+          import java.util.Collections;
+          import java.util.List;
+
+          /** Прозрачный оверлей на весь экран: рисует подсветку и стрелки через MarkRenderer. */
+          class Marks extends View {
+              private static final long GROW_MS = 380;
+
+              private final MarkRenderer renderer = new MarkRenderer();
+              private Settings settings = new Settings();
+              private List<MarkRenderer.Mark> marks = Collections.emptyList();
+              private float boardLeft, boardTop, cell;
+              private long shownAt;
+
+              Marks(Context context) {
+                  super(context);
+              }
+
+              void update(Settings s) {
+                  settings = s;
+                  invalidate();
+              }
+
+              void show(float boardTop, float boardLeft, float cell, List<MarkRenderer.Mark> list) {
+                  this.boardTop = boardTop;
+                  this.boardLeft = boardLeft;
+                  this.cell = cell;
+                  this.marks = list;
+                  this.shownAt = SystemClock.uptimeMillis();
+                  invalidate();
+              }
+
+              void clear() {
+                  marks = Collections.emptyList();
+                  invalidate();
+              }
+
+              boolean hasMarks() { return !marks.isEmpty(); }
+
+              @Override protected void onDraw(Canvas canvas) {
+                  if (marks.isEmpty() || cell <= 0f) return;
+                  long t = SystemClock.uptimeMillis() - shownAt;
+                  boolean animating = false;
+
+                  float progress = 1f;
+                  if (settings.arrowAnimate) {
+                      float x = Math.min(1f, t / (float) GROW_MS);
+                      progress = 1f - (1f - x) * (1f - x) * (1f - x);     // плавное замедление
+                      if (x < 1f) animating = true;
+                  }
+                  float pulse = 1f;
+                  if (settings.highlightPulse) {
+                      double phase = 2.0 * Math.PI * settings.pulseSpeed * t / 1000.0;
+                      pulse = 0.55f + 0.45f * (0.5f + 0.5f * (float) Math.sin(phase));
+                      animating = true;
+                  }
+                  renderer.draw(canvas, settings, boardLeft, boardTop, cell, marks, progress, pulse);
+                  if (animating) postInvalidateOnAnimation();
+              }
+          }
+          EOF_FILE_12
           mkdir -p "$(dirname app/src/main/java/ru/chesscoach/Engine.java)"
-          cat > app/src/main/java/ru/chesscoach/Engine.java <<'EOF_FILE_7'
+          cat > app/src/main/java/ru/chesscoach/Engine.java <<'EOF_FILE_13'
           // SPDX-License-Identifier: GPL-3.0-or-later
           package ru.chesscoach;
 
@@ -361,6 +1951,8 @@ jobs:
               static class Result {
                   String move = "(none)";
                   int cp;
+                  int multi = 1;                                   // сколько вариантов запрошено
+                  List<Result> alts = new ArrayList<>();           // запасные ходы (2-й, 3-й)
               }
 
               private final Process process;
@@ -448,35 +2040,72 @@ jobs:
                   }
               }
 
+              private int multiPv = 1;
+
+              private void setMultiPv(int n) throws IOException {
+                  if (n != multiPv) {
+                      send("setoption name MultiPV value " + n);
+                      multiPv = n;
+                  }
+              }
+
               /** Лучший ход и оценка позиции за ms миллисекунд. */
               Result analyse(List<String> moves, int ms) throws Exception {
+                  return analyse(moves, ms, 1);
+              }
+
+              /** То же, но с запасными вариантами: lines = 1..3 лучших ходов. */
+              Result analyse(List<String> moves, int ms, int lines) throws Exception {
+                  lines = Math.max(1, Math.min(3, lines));
+                  setMultiPv(lines);
                   position(moves);
                   send("go movetime " + ms);
                   long deadline = System.currentTimeMillis() + ms + 10000;
-                  Result result = new Result();
+                  int[] cps = new int[4];
+                  String[] first = new String[4];
                   while (true) {
                       String text = line(deadline);
                       if (text.startsWith("bestmove")) {
+                          Result result = new Result();
+                          result.multi = lines;
                           String[] parts = text.split("\\s+");
                           if (parts.length > 1) result.move = parts[1];
+                          result.cp = cps[1];
+                          for (int k = 2; k <= lines; k++) {
+                              if (first[k] != null && !first[k].equals(result.move)) {
+                                  Result alt = new Result();
+                                  alt.move = first[k];
+                                  alt.cp = cps[k];
+                                  result.alts.add(alt);
+                              }
+                          }
                           return result;
                       }
-                      if (text.startsWith("info") && text.contains(" score ")
-                          && !text.contains("bound")) {
-                          String[] t = text.split("\\s+");
-                          for (int i = 0; i + 2 < t.length; i++) {
-                              if (!t[i].equals("score")) continue;
-                              try {
+                      if (!text.startsWith("info") || !text.contains(" score ") || text.contains("bound")) continue;
+                      String[] t = text.split("\\s+");
+                      int idx = 1, cp = 0;
+                      boolean haveScore = false;
+                      String pvMove = null;
+                      for (int i = 0; i < t.length; i++) {
+                          try {
+                              if (t[i].equals("multipv") && i + 1 < t.length) {
+                                  idx = Integer.parseInt(t[i + 1]);
+                              } else if (t[i].equals("score") && i + 2 < t.length) {
                                   int value = Integer.parseInt(t[i + 2]);
-                                  if (t[i + 1].equals("cp")) {
-                                      result.cp = value;
-                                  } else if (t[i + 1].equals("mate")) {
-                                      result.cp = value > 0 ? 30000 - value : -30000 - value;
+                                  if (t[i + 1].equals("cp")) { cp = value; haveScore = true; }
+                                  else if (t[i + 1].equals("mate")) {
+                                      cp = value > 0 ? 30000 - value : -30000 - value;
+                                      haveScore = true;
                                   }
-                              } catch (NumberFormatException ignored) {
+                              } else if (t[i].equals("pv") && i + 1 < t.length) {
+                                  pvMove = t[i + 1];
                               }
-                              break;
+                          } catch (NumberFormatException ignored) {
                           }
+                      }
+                      if (haveScore && idx >= 1 && idx <= 3) {
+                          cps[idx] = cp;
+                          if (pvMove != null) first[idx] = pvMove;
                       }
                   }
               }
@@ -489,9 +2118,9 @@ jobs:
                   process.destroy();
               }
           }
-          EOF_FILE_7
+          EOF_FILE_13
           mkdir -p "$(dirname app/src/main/java/ru/chesscoach/Vision.java)"
-          cat > app/src/main/java/ru/chesscoach/Vision.java <<'EOF_FILE_8'
+          cat > app/src/main/java/ru/chesscoach/Vision.java <<'EOF_FILE_14'
           // SPDX-License-Identifier: GPL-3.0-or-later
           package ru.chesscoach;
 
@@ -644,8 +2273,8 @@ jobs:
               }
 
               private IOException boardNotFound() {
-                  return new IOException("Не найдена доска. Открой партию так, чтобы вся доска "
-                      + "была на экране, без окон и подсказок поверх неё.");
+                  return new IOException("Не найдена доска (кадр " + W + "x" + H + "). Вся доска должна быть "
+                      + "на экране, без окон, стрелок и подсказок поверх неё.");
               }
 
               private int[] downsample(int s, int Wd, int Hd) {
@@ -682,21 +2311,40 @@ jobs:
 
               private static final double[][] CP = {{0.92, 0.08}, {0.08, 0.92}, {0.06, 0.5}, {0.94, 0.5}};
 
-              /** Быстрая проверка кандидата «шахматный узор»: сумма ошибок цвета по 64 клеткам. */
-              private static double coarseError(int[] D, int Wd, int Hd, int L, int T, double c, double limit) {
-                  // 4 центральные клетки задают два цвета доски и быстро отсекают почти всё
-                  int a1 = dpx(D, Wd, Hd, L + (3 + 0.92) * c, T + (3 + 0.08) * c);
-                  int a2 = dpx(D, Wd, Hd, L + (4 + 0.92) * c, T + (4 + 0.08) * c);
-                  int b1 = dpx(D, Wd, Hd, L + (4 + 0.92) * c, T + (3 + 0.08) * c);
-                  int b2 = dpx(D, Wd, Hd, L + (3 + 0.92) * c, T + (4 + 0.08) * c);
-                  if (dist(a1, a2) > 40 || dist(b1, b2) > 40) return Double.MAX_VALUE;
-                  if (dist(a1, b1) < MIN_CONTRAST) return Double.MAX_VALUE;
+              // Три набора клеток в центре доски: по паре «светлых» и «тёмных» в каждом.
+              // Подсвеченных клеток (ход, шах) бывает не больше двух, так что хотя бы один набор чистый.
+              private static final int[][][] QUADS = {
+                  {{3, 3}, {4, 4}, {3, 4}, {4, 3}},
+                  {{2, 2}, {5, 5}, {2, 5}, {5, 2}},
+                  {{2, 4}, {5, 3}, {2, 3}, {5, 4}}
+              };
 
+              /**
+               * Быстрая проверка кандидата «шахматный узор»: сумма ошибок цвета по 64 клеткам.
+               * Опорные цвета берутся из каждого согласованного набора клеток по очереди,
+               * побеждает набор с наименьшей ошибкой (закрашенные клетки не вводят в заблуждение).
+               */
+              private static double coarseError(int[] D, int Wd, int Hd, int L, int T, double c, double limit) {
+                  double best = Double.MAX_VALUE;
+                  for (int[][] q : QUADS) {
+                      int a1 = dpx(D, Wd, Hd, L + (q[0][1] + 0.92) * c, T + (q[0][0] + 0.08) * c);
+                      int a2 = dpx(D, Wd, Hd, L + (q[1][1] + 0.92) * c, T + (q[1][0] + 0.08) * c);
+                      int b1 = dpx(D, Wd, Hd, L + (q[2][1] + 0.92) * c, T + (q[2][0] + 0.08) * c);
+                      int b2 = dpx(D, Wd, Hd, L + (q[3][1] + 0.92) * c, T + (q[3][0] + 0.08) * c);
+                      if (dist(a1, a2) > 40 || dist(b1, b2) > 40 || dist(a1, b1) < MIN_CONTRAST) continue;
+                      double e = gridError(D, Wd, Hd, L, T, c, a1, b1, Math.min(limit, best));
+                      if (e < best) best = e;
+                  }
+                  return best;
+              }
+
+              private static double gridError(int[] D, int Wd, int Hd, int L, int T, double c,
+                                              int A, int B, double limit) {
                   double err = 0;
                   int[] d = new int[4];
                   for (int r = 0; r < 8; r++) {
                       for (int col = 0; col < 8; col++) {
-                          int exp = ((r + col) & 1) == 0 ? a1 : b1;
+                          int exp = ((r + col) & 1) == 0 ? A : B;
                           for (int k = 0; k < 4; k++) {
                               d[k] = dist(dpx(D, Wd, Hd, L + (col + CP[k][0]) * c, T + (r + CP[k][1]) * c), exp);
                           }
@@ -1094,133 +2742,9 @@ jobs:
                   return res;
               }
           }
-          EOF_FILE_8
-          mkdir -p "$(dirname app/src/main/java/ru/chesscoach/Marks.java)"
-          cat > app/src/main/java/ru/chesscoach/Marks.java <<'EOF_FILE_9'
-          // SPDX-License-Identifier: GPL-3.0-or-later
-          package ru.chesscoach;
-
-          import android.content.Context;
-          import android.graphics.Canvas;
-          import android.graphics.Paint;
-          import android.graphics.Path;
-          import android.view.View;
-
-          /** Прозрачный оверлей на весь экран: подсвечивает клетки и рисует стрелку хода. */
-          class Marks extends View {
-              private final Paint fill   = new Paint(Paint.ANTI_ALIAS_FLAG);
-              private final Paint border = new Paint(Paint.ANTI_ALIAS_FLAG);
-              private final Paint shaft  = new Paint(Paint.ANTI_ALIAS_FLAG);
-              private final Paint tip    = new Paint(Paint.ANTI_ALIAS_FLAG);
-              private final Path  tipPath = new Path();
-
-              private Settings settings = new Settings();
-
-              // Геометрия доски (может меняться при перекалибровке)
-              private float boardLeft;
-              private float boardTop;
-              private float cell;
-
-              // Поля: -1 если не задан
-              private int from = -1;
-              private int to   = -1;
-
-              Marks(Context context) {
-                  super(context);
-                  fill.setStyle(Paint.Style.FILL);
-                  border.setStyle(Paint.Style.STROKE);
-                  shaft.setStyle(Paint.Style.STROKE);
-                  shaft.setStrokeCap(Paint.Cap.ROUND);
-                  tip.setStyle(Paint.Style.FILL);
-              }
-
-              void update(Settings s) {
-                  settings = s;
-                  invalidate();
-              }
-
-              void show(float boardTop, float boardLeft, float cell, int from, int to) {
-                  this.boardTop  = boardTop;
-                  this.boardLeft = boardLeft;
-                  this.cell      = cell;
-                  this.from      = from;
-                  this.to        = to;
-                  invalidate();
-              }
-
-              void clear() {
-                  from = -1;
-                  to   = -1;
-                  invalidate();
-              }
-
-              // ---------------------------------------------------------------- рисование
-
-              @Override protected void onDraw(Canvas canvas) {
-                  if (from < 0 || cell <= 0) return;
-
-                  if (settings.showHighlight) {
-                      drawSquare(canvas, from, settings.fromFill(), settings.fromColor);
-                      if (to >= 0) drawSquare(canvas, to, settings.toFill(), settings.toColor);
-                  }
-
-                  if (to >= 0) {
-                      float cx1 = boardLeft + (from % 8 + 0.5f) * cell;
-                      float cy1 = boardTop  + (from / 8 + 0.5f) * cell;
-                      float cx2 = boardLeft + (to   % 8 + 0.5f) * cell;
-                      float cy2 = boardTop  + (to   / 8 + 0.5f) * cell;
-                      drawArrow(canvas, cx1, cy1, cx2, cy2);
-                  }
-              }
-
-              private void drawSquare(Canvas canvas, int idx, int fillColor, int borderColor) {
-                  float left = boardLeft + (idx % 8) * cell;
-                  float top  = boardTop  + (idx / 8) * cell;
-                  fill.setColor(fillColor);
-                  canvas.drawRect(left, top, left + cell, top + cell, fill);
-
-                  float bw = Math.max(3f, cell * settings.borderWidthFrac);
-                  border.setColor(Settings.withAlpha(borderColor, Math.min(1f, settings.highlightAlpha + 0.3f)));
-                  border.setStrokeWidth(bw);
-                  float h = bw / 2f;
-                  canvas.drawRect(left + h, top + h, left + cell - h, top + cell - h, border);
-              }
-
-              private void drawArrow(Canvas canvas, float x1, float y1, float x2, float y2) {
-                  float dx = x2 - x1, dy = y2 - y1;
-                  float len = (float) Math.sqrt(dx * dx + dy * dy);
-                  if (len < 2f) return;
-
-                  float ux = dx / len, uy = dy / len;  // unit vector
-                  float px = -uy,     py = ux;          // perpendicular
-
-                  float arrowW = cell * settings.arrowWidthFrac;
-                  float tipR   = cell * settings.arrowTipFrac;
-                  int   color  = settings.arrowPaint();
-
-                  // Шахта (начинается чуть дальше центра стартовой клетки)
-                  float startOffset = arrowW * 0.6f;
-                  float sx1 = x1 + ux * startOffset, sy1 = y1 + uy * startOffset;
-                  float sx2 = x2 - ux * tipR * 1.4f, sy2 = y2 - uy * tipR * 1.4f;
-
-                  shaft.setColor(color);
-                  shaft.setStrokeWidth(arrowW);
-                  canvas.drawLine(sx1, sy1, sx2, sy2, shaft);
-
-                  // Наконечник (закрашенный треугольник)
-                  tipPath.reset();
-                  tipPath.moveTo(x2, y2);
-                  tipPath.lineTo(sx2 + px * tipR * 0.9f, sy2 + py * tipR * 0.9f);
-                  tipPath.lineTo(sx2 - px * tipR * 0.9f, sy2 - py * tipR * 0.9f);
-                  tipPath.close();
-
-                  tip.setColor(color);
-                  canvas.drawPath(tipPath, tip);
-              }
-          }
-          EOF_FILE_9
+          EOF_FILE_14
           mkdir -p "$(dirname app/src/main/java/ru/chesscoach/CoachService.java)"
-          cat > app/src/main/java/ru/chesscoach/CoachService.java <<'EOF_FILE_10'
+          cat > app/src/main/java/ru/chesscoach/CoachService.java <<'EOF_FILE_15'
           // SPDX-License-Identifier: GPL-3.0-or-later
           package ru.chesscoach;
 
@@ -1230,7 +2754,9 @@ jobs:
           import android.app.NotificationManager;
           import android.app.PendingIntent;
           import android.app.Service;
+          import android.content.ContentValues;
           import android.content.Intent;
+          import android.content.SharedPreferences;
           import android.content.pm.ServiceInfo;
           import android.graphics.Bitmap;
           import android.graphics.Color;
@@ -1242,10 +2768,12 @@ jobs:
           import android.media.ImageReader;
           import android.media.projection.MediaProjection;
           import android.media.projection.MediaProjectionManager;
+          import android.net.Uri;
           import android.os.Handler;
           import android.os.HandlerThread;
           import android.os.IBinder;
           import android.os.Looper;
+          import android.provider.MediaStore;
           import android.view.Gravity;
           import android.view.MotionEvent;
           import android.view.View;
@@ -1257,6 +2785,7 @@ jobs:
           import android.widget.Toast;
 
           import java.io.IOException;
+          import java.io.OutputStream;
           import java.nio.ByteBuffer;
           import java.util.ArrayList;
           import java.util.Arrays;
@@ -1304,6 +2833,15 @@ jobs:
               private VirtualDisplay    display;
               private ImageReader   reader;
               private Image         latest;
+              private HandlerThread imgThread;              // кадры принимаются в отдельном потоке
+              private Handler       imgHandler;
+              private final Object  frameLock = new Object();
+              private long          frameSeq = 0;           // номер последнего полученного кадра
+              private volatile long hideSeq = -1;           // номер кадра на момент скрытия панели
+              private int           savedFrames = 0;        // сколько кадров сохранено для диагностики
+              private final ArrayList<Button> panelButtons = new ArrayList<>();
+              private SharedPreferences.OnSharedPreferenceChangeListener prefsListener;
+              private Runnable autoHide;                    // скрытие подсказки по таймеру
               private int           width, height;
               private volatile boolean stopped;
               private boolean settingsOpen = false;
@@ -1389,13 +2927,23 @@ jobs:
                       thread.start();
                       work = new Handler(thread.getLooper());
 
+                      imgThread = new HandlerThread("ChessFrames");
+                      imgThread.start();
+                      imgHandler = new Handler(imgThread.getLooper());
+
                       reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
                       reader.setOnImageAvailableListener(r -> {
-                          try {
-                              Image img = r.acquireLatestImage();
-                              if (img != null) { if (latest != null) latest.close(); latest = img; }
-                          } catch (IllegalStateException ignored) {}
-                      }, work);
+                          synchronized (frameLock) {
+                              try {
+                                  Image img = r.acquireLatestImage();
+                                  if (img != null) {
+                                      if (latest != null) latest.close();
+                                      latest = img;
+                                      frameSeq++;
+                                  }
+                              } catch (IllegalStateException ignored) {}
+                          }
+                      }, imgHandler);
 
                       MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
                       Intent consent = intent.getParcelableExtra("consent");
@@ -1422,6 +2970,7 @@ jobs:
               // ================================================================== Оверлеи
 
               private void createWindows() {
+                  autoHide = () -> { if (!stopped && marks != null) marks.clear(); };
                   // Прозрачный слой подсветки
                   marks = new Marks(this);
                   marks.update(settings);
@@ -1457,6 +3006,10 @@ jobs:
                   addBtn(btnRow, "⚙",          this::toggleSettings,     0.4f);
                   addBtn(btnRow, "×",          this::stopSelf,           0.35f);
                   panel.addView(btnRow);
+                  panelButtons.clear();
+                  for (int i = 0; i < btnRow.getChildCount(); i++) {
+                      panelButtons.add((Button) btnRow.getChildAt(i));
+                  }
 
                   settingsView = buildSettingsView();
                   settingsView.setVisibility(View.GONE);
@@ -1489,11 +3042,22 @@ jobs:
                   });
 
                   windows.addView(panel, panelParams);
+                  applyPanelStyle();
+
+                  // Настройки, изменённые на полном экране, применяются сразу
+                  prefsListener = (prefs, key) -> main.post(() -> {
+                      if (stopped) return;
+                      settings.load(this);
+                      applySettings();
+                  });
+                  getSharedPreferences(Settings.PREFS, MODE_PRIVATE)
+                      .registerOnSharedPreferenceChangeListener(prefsListener);
               }
 
               private void addBtn(LinearLayout row, String label, Runnable action, float weight) {
                   Button b = new Button(this);
                   b.setText(label); b.setTextSize(10f); b.setMinWidth(0); b.setAllCaps(false);
+                  Ui.styleButton(this, b, settings);
                   b.setOnClickListener(v -> action.run());
                   row.addView(b, new LinearLayout.LayoutParams(0, dp(44), weight));
               }
@@ -1542,6 +3106,7 @@ jobs:
                       settings.reset(); settings.save(this);
                       rebuildSettings(); applySettings();
                   }, 1f);
+                  addBtn(btns, "Все…", this::openFullSettings, 0.8f);
                   addBtn(btns, "✓ Готово", this::hideSettings, 1f);
                   v.addView(btns);
                   return v;
@@ -1674,10 +3239,26 @@ jobs:
                   applyPanelBg();
               }
 
-              private void applyPanelBg() {
-                  if (panel != null) {
-                      panel.setBackgroundColor(Color.argb(
-                          Math.round(settings.panelAlpha * 255), 35, 38, 42));
+              private void applyPanelBg() { applyPanelStyle(); }
+
+              /** Внешний вид панели по настройкам: цвета, скругления, размер текста, ширина. */
+              private void applyPanelStyle() {
+                  if (panel == null) return;
+                  Ui.applyPanel(this, panel, status, panelButtons, settings);
+                  if (panelParams != null && windows != null) {
+                      int max = Math.min(dp(420), width - dp(10));
+                      panelParams.width = Math.max(dp(220), max * settings.panelWidthPct / 100);
+                      try { windows.updateViewLayout(panel, panelParams); } catch (Exception ignored) {}
+                  }
+              }
+
+              private void openFullSettings() {
+                  Intent i = new Intent(this, SettingsActivity.class);
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                  try {
+                      startActivity(i);
+                  } catch (Exception e) {
+                      Toast.makeText(this, "Не удалось открыть настройки: " + e.getMessage(), Toast.LENGTH_LONG).show();
                   }
               }
 
@@ -1687,20 +3268,68 @@ jobs:
                   main.post(() -> { if (!stopped && status != null) status.setText(text); });
               }
 
-              private void showMarks(int engineFrom, int engineTo) {
+              private void showMarks(List<MarkRenderer.Mark> list) {
                   final Vision v = vision;
                   main.post(() -> {
-                      if (!stopped && marks != null && v != null) {
-                          // Конвертируем engine-координаты в visual (для рисования на экране)
-                          int vFrom = v.engineToVisual(engineFrom);
-                          int vTo   = engineTo >= 0 ? v.engineToVisual(engineTo) : -1;
-                          marks.show(v.boardTop, v.boardLeft, v.cell, vFrom, vTo);
-                      }
+                      if (stopped || marks == null || v == null) return;
+                      marks.show(v.boardTop, v.boardLeft, v.cell, list);
+                      main.removeCallbacks(autoHide);
+                      if (settings.autoHideSec > 0) main.postDelayed(autoHide, settings.autoHideSec * 1000L);
                   });
+              }
+
+              /** Лучший ход (и запасные, если нужно) в координатах экрана. */
+              private List<MarkRenderer.Mark> buildMarks(boolean full) {
+                  ArrayList<MarkRenderer.Mark> list = new ArrayList<>();
+                  list.add(mark(hint.move, 1, hint.cp, full));
+                  if (full) {
+                      int n = Math.min(settings.altCount, hint.alts.size());
+                      for (int i = 0; i < n; i++) {
+                          Engine.Result alt = hint.alts.get(i);
+                          list.add(mark(alt.move, i + 2, alt.cp, true));
+                      }
+                  }
+                  return list;
+              }
+
+              private MarkRenderer.Mark mark(String move, int rank, int cp, boolean full) {
+                  int from = vision.engineToVisual(square(move, 0));
+                  int to = full ? vision.engineToVisual(square(move, 2)) : -1;
+                  return new MarkRenderer.Mark(from, to, rank, String.valueOf(rank), evalShort(cp), shortMove(move));
+              }
+
+              private static String evalShort(int cp) {
+                  if (Math.abs(cp) > 29000) return (cp > 0 ? "M" : "-M") + (30000 - Math.abs(cp));
+                  return String.format(Locale.US, "%+.1f", cp / 100.0);
+              }
+
+              /** Короткая запись хода для метки: «Кf3», «Л×e5». */
+              private String shortMove(String move) {
+                  char p = board[square(move, 0)];
+                  String letter;
+                  switch (Character.toLowerCase(p)) {
+                      case 'k': letter = "Кр"; break;
+                      case 'q': letter = "Ф"; break;
+                      case 'r': letter = "Л"; break;
+                      case 'b': letter = "С"; break;
+                      case 'n': letter = "К"; break;
+                      default:  letter = "";
+                  }
+                  boolean capture = board[square(move, 2)] != '.'
+                      || (Character.toLowerCase(p) == 'p' && move.charAt(0) != move.charAt(2));
+                  return letter + (capture ? "×" : "") + move.substring(2, 4)
+                      + (move.length() == 5 ? "=" + Character.toUpperCase(move.charAt(4)) : "");
               }
 
               @SuppressWarnings("deprecation")
               private Bitmap snapshot() throws IOException {
+                  synchronized (frameLock) {
+                      return snapshotLocked();
+                  }
+              }
+
+              @SuppressWarnings("deprecation")
+              private Bitmap snapshotLocked() throws IOException {
                   if (latest == null) {
                       throw new IOException("Нет изображения. Проверь разрешение захвата.");
                   }
@@ -1734,6 +3363,7 @@ jobs:
                */
               private void captureWithRetry(int mode, int retryLeft) {
                   if (!busy.compareAndSet(false, true)) return;
+                  hideSeq = -1;
 
                   // UI только на главном потоке — независимо от того, откуда мы вызваны
                   main.post(() -> {
@@ -1741,12 +3371,14 @@ jobs:
                       panel.setVisibility(View.INVISIBLE);
                       marks.clear();
                       marks.setVisibility(View.INVISIBLE);
+                      synchronized (frameLock) { hideSeq = frameSeq; }   // кадры после этого — уже без панели
                   });
 
                   work.postDelayed(() -> {
                       if (stopped) { busy.set(false); return; }
                       Bitmap img = null;
                       try {
+                          waitForFreshFrame();
                           img = snapshot();
                           // Показываем панель сразу после снимка, чтобы она не мешала дольше нужного
                           main.post(() -> { if (!stopped) panel.setVisibility(View.VISIBLE); });
@@ -1762,7 +3394,7 @@ jobs:
                               work.postDelayed(() -> captureWithRetry(mode, retryLeft - 1), 1500);
                               return; // finally всё равно выполнится (img.recycle), busy уже false
                           }
-                          say("Не удалось: " + msg);
+                          say("Не удалось: " + msg + (img != null ? saveDebugFrame(img) : ""));
 
                       } catch (Exception e) {
                           String msg = e.getMessage() != null ? e.getMessage()
@@ -1787,7 +3419,48 @@ jobs:
                               });
                           }
                       }
-                  }, 450);
+                  }, 60);
+              }
+
+              /** Ждёт, пока после скрытия панели придёт новый кадр: иначе в кадре может остаться панель. */
+              private void waitForFreshFrame() {
+                  long t0 = System.currentTimeMillis();
+                  try {
+                      while (hideSeq < 0 && System.currentTimeMillis() - t0 < 600) Thread.sleep(15);
+                      long base = hideSeq;
+                      while (System.currentTimeMillis() - t0 < 1800) {
+                          long seq;
+                          synchronized (frameLock) { seq = frameSeq; }
+                          if (seq > base) break;
+                          Thread.sleep(25);
+                      }
+                      Thread.sleep(180);   // пусть кадр «устоится» после скрытия панели
+                  } catch (InterruptedException ignored) {
+                      Thread.currentThread().interrupt();
+                  }
+              }
+
+              /**
+               * При сбое распознавания сохраняет кадр в Галерею (Pictures/ChessCoach), чтобы можно было
+               * увидеть, что именно видело приложение. Не больше 4 кадров за запуск, всё остаётся на телефоне.
+               */
+              private String saveDebugFrame(Bitmap bmp) {
+                  if (savedFrames >= 4) return "";
+                  try {
+                      ContentValues v = new ContentValues();
+                      v.put(MediaStore.MediaColumns.DISPLAY_NAME, "chesscoach_" + System.currentTimeMillis() + ".png");
+                      v.put(MediaStore.MediaColumns.MIME_TYPE, "image/png");
+                      v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/ChessCoach");
+                      Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                      if (uri == null) return "";
+                      try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                          if (os == null || !bmp.compress(Bitmap.CompressFormat.PNG, 100, os)) return "";
+                      }
+                      savedFrames++;
+                      return "\nКадр сохранён в Галерею (папка ChessCoach).";
+                  } catch (Exception e) {
+                      return "";
+                  }
               }
 
               private void resetEngine() {
@@ -1834,7 +3507,7 @@ jobs:
                   String feedback = "";
 
                   if (trySync(observed)) {
-                      feedback = review(before, boardBefore, userWhite);
+                      feedback = settings.showReview ? review(before, boardBefore, userWhite) : "";
                   } else {
                       // Позиция не вытекает из прежней (несколько ходов, откат, середина игры):
                       // читаем её заново и анализируем по FEN
@@ -1850,8 +3523,9 @@ jobs:
                       return;
                   }
 
-                  if (hint == null || hintPly != history.size()) {
-                      hint = engine.analyse(history, 1500);
+                  int want = 1 + settings.altCount;
+                  if (hint == null || hintPly != history.size() || hint.multi < want) {
+                      hint = engine.analyse(history, settings.thinkMs, want);
                       hintPly = history.size();
                   }
                   String move = hint.move;
@@ -1860,15 +3534,25 @@ jobs:
                       return;
                   }
 
+                  boolean pieceOnly = (mode == HINT) && settings.hintPieceFirst;
                   int from = square(move, 0);
-                  if (mode == HINT) {
-                      showMarks(from, -1);
+                  showMarks(buildMarks(!pieceOnly));
+                  if (pieceOnly) {
                       say(feedback + note + "Подсказка: фигура на " + move.substring(0, 2)
                           + " (" + name(board[from]) + ").\nКуда её поставить? «Ответ» покажет ход.");
                   } else {
-                      showMarks(from, square(move, 2));
-                      say(feedback + note + "Лучший ход: " + moveText(move, board)
-                          + notes(move, board) + ".\nОценка: " + evalLine(hint.cp) + ".");
+                      StringBuilder sb = new StringBuilder(feedback).append(note);
+                      sb.append("Лучший ход: ").append(moveText(move, board));
+                      if (settings.showNotes) sb.append(notes(move, board));
+                      sb.append('.');
+                      if (settings.showEval) sb.append("\nОценка: ").append(evalLine(hint.cp)).append('.');
+                      int n = Math.min(settings.altCount, hint.alts.size());
+                      for (int i = 0; i < n; i++) {
+                          Engine.Result alt = hint.alts.get(i);
+                          sb.append('\n').append(i + 2).append(") ").append(moveText(alt.move, board));
+                          if (settings.showEval) sb.append(" (").append(evalShort(alt.cp)).append(')');
+                      }
+                      say(sb.toString());
                   }
               }
 
@@ -2107,13 +3791,20 @@ jobs:
 
               @Override public void onDestroy() {
                   stopped = true;
+                  if (autoHide != null) main.removeCallbacks(autoHide);
+                  if (prefsListener != null) {
+                      getSharedPreferences(Settings.PREFS, MODE_PRIVATE)
+                          .unregisterOnSharedPreferenceChangeListener(prefsListener);
+                  }
                   if (engine != null) engine.close();
                   if (display != null) display.release();
                   if (projection != null) projection.stop();
-                  if (work != null) work.post(() -> {
-                      if (latest != null) latest.close();
-                      if (reader != null) reader.close();
-                  });
+                  if (reader != null) reader.setOnImageAvailableListener(null, null);
+                  synchronized (frameLock) {
+                      if (latest != null) { latest.close(); latest = null; }
+                  }
+                  if (reader != null) reader.close();
+                  if (imgThread != null) imgThread.quitSafely();
                   if (thread != null) thread.quitSafely();
                   if (windows != null) {
                       try { if (panel != null) windows.removeView(panel); }
@@ -2124,7 +3815,7 @@ jobs:
                   super.onDestroy();
               }
           }
-          EOF_FILE_10
+          EOF_FILE_15
 
 
       - name: Build Stockfish 10 for ARM64
